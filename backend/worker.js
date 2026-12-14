@@ -1,6 +1,7 @@
 // CertVerify API: Cloudflare Worker + D1.
-// Secrets: SIGNING_SECRET, ISSUER_API_KEY. Binding: DB.
-// Optional vars: ALLOWED_ORIGIN, RATE_LIMIT_PER_MINUTE.
+// Secrets: ISSUER_API_KEY plus SIGNING_KEYS JSON (kid -> secret) and/or
+// legacy SIGNING_SECRET (treated as kid v1). ACTIVE_KID selects signing key.
+// Binding: DB. Optional vars: ALLOWED_ORIGIN, RATE_LIMIT_PER_MINUTE.
 const enc=new TextEncoder(), VERSION='1.0.0', buckets=new Map();
 const b64url=b=>{let s='';for(const x of new Uint8Array(b))s+=String.fromCharCode(x);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
 const decode=s=>{const b=s.replace(/-/g,'+').replace(/_/g,'/');const bin=atob(b+'='.repeat((4-b.length%4)%4));return new TextDecoder().decode(Uint8Array.from(bin,c=>c.charCodeAt(0)))};
@@ -37,15 +38,45 @@ function validate(data){
  if(data.metadata!==undefined){if(!data.metadata||typeof data.metadata!=='object'||Array.isArray(data.metadata))return{error:'metadata must be an object.'};if(JSON.stringify(data.metadata).length>2000)return{error:'metadata is too large.'};metadata=data.metadata}
  return{value:{...out,metadata}};
 }
+
+function signingKeys(env){
+ const keys={};
+ if(env.SIGNING_SECRET)keys.v1=env.SIGNING_SECRET;
+ if(env.SIGNING_KEYS){
+  let parsed;try{parsed=typeof env.SIGNING_KEYS==='string'?JSON.parse(env.SIGNING_KEYS):env.SIGNING_KEYS}catch{throw new Error('SIGNING_KEYS must be a JSON object mapping key IDs to secrets.')}
+  if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('SIGNING_KEYS must be a JSON object mapping key IDs to secrets.');
+  for(const[kid,secret]of Object.entries(parsed)){
+   if(!/^[A-Za-z0-9._-]{1,32}$/.test(kid)||typeof secret!=='string'||!secret)throw new Error('SIGNING_KEYS contains an invalid key ID or empty secret.');
+   keys[kid]=secret;
+  }
+ }
+ return keys;
+}
+function activeKid(env,keys){
+ const kid=String(env.ACTIVE_KID||'v1').trim();
+ if(!keys[kid])throw new Error(`ACTIVE_KID "${kid}" is not present in SIGNING_KEYS or SIGNING_SECRET.`);
+ return kid;
+}
+function compactPayload(p){
+ const out={v:3,kid:p.kid,i:p.id,n:p.name,c:p.course,u:p.issuer,d:p.issued};
+ if(p.grade)out.g=p.grade;if(p.courseCode)out.cc=p.courseCode;if(p.expires)out.x=p.expires;
+ return out;
+}
+function normalizePayload(p){
+ if(!p||typeof p!=='object')return null;
+ if(p.i!==undefined||p.n!==undefined)return{v:p.v||3,kid:p.kid||'v1',id:p.i||'',name:p.n||'',course:p.c||'',issuer:p.u||'',grade:p.g||'',courseCode:p.cc||'',issued:p.d||'',expires:p.x||''};
+ return{...p,kid:p.kid||'v1',grade:p.grade||'',courseCode:p.courseCode||'',expires:p.expires||''};
+}
 async function audit(env,action,certId,detail=''){try{await env.DB.prepare('INSERT INTO audit_logs (action, certificate_id, detail) VALUES (?, ?, ?)').bind(action,certId||null,String(detail).slice(0,500)).run()}catch{/* audit must not break core flow if migration pending */}}
 function publicCert(row,includeMetadata=false){if(!row)return null;let metadata={};try{metadata=JSON.parse(row.metadata||'{}')}catch{}const expired=!!row.expires&&row.expires<new Date().toISOString().slice(0,10);return{id:row.id,name:row.name,course:row.course,issuer:row.issuer,grade:row.grade||'',courseCode:row.course_code||'',issued:row.issued,expires:row.expires||'',status:expired&&row.status==='valid'?'expired':row.status,...(includeMetadata?{metadata}:{}),createdAt:row.created_at||null,revokedAt:row.revoked_at||null,revokedReason:row.revoked_reason||''}}
 async function createOne(env,input){
- const p={v:2,id:'CV-'+crypto.randomUUID().replace(/-/g,'').slice(0,16).toUpperCase(),name:input.name,course:input.course,issuer:input.issuer,issued:input.issued,expires:input.expires,grade:input.grade,courseCode:input.courseCode};
- const encoded=b64url(enc.encode(JSON.stringify(p))),token=encoded+'.'+await hmac(env.SIGNING_SECRET,encoded);
+ const keys=signingKeys(env),kid=activeKid(env,keys);
+ const p={v:3,kid,id:'CV-'+crypto.randomUUID().replace(/-/g,'').slice(0,16).toUpperCase(),name:input.name,course:input.course,issuer:input.issuer,issued:input.issued,expires:input.expires,grade:input.grade,courseCode:input.courseCode};
+ const encoded=b64url(enc.encode(JSON.stringify(compactPayload(p)))),token=encoded+'.'+await hmac(keys[kid],encoded);
  await env.DB.prepare(`INSERT INTO certificates (id,name,course,issuer,grade,course_code,recipient_email,issued,expires,metadata,token,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,'valid')`)
  .bind(p.id,p.name,p.course,p.issuer,p.grade,p.courseCode,input.recipientEmail,p.issued,p.expires||null,JSON.stringify(input.metadata),token).run();
- await audit(env,'issued',p.id,p.issuer);
- return{certificate:{...p,metadata:input.metadata,status:'valid'},token,verificationPath:`/api/verify?token=${encodeURIComponent(token)}`};
+ await audit(env,'issued',p.id,`${p.issuer} kid=${kid}`);
+ return{certificate:{...p,metadata:input.metadata,status:'valid'},token,verificationPath:`/api/certificates/${encodeURIComponent(p.id)}`,tokenVerificationPath:`/api/verify?token=${encodeURIComponent(token)}`};
 }
 async function issue(req,env,extra){const data=await body(req,env,extra),v=validate(data);if(v.error)return json(env,400,{error:v.error},extra);return json(env,201,await createOne(env,v.value),extra)}
 async function bulk(req,env,extra){
@@ -62,9 +93,12 @@ async function verify(req,env,url,extra){
  if(!token&&req.method==='POST'){const d=await body(req,env,extra);token=d.token||''}
  const parts=String(token).trim().split('.');
  if(parts.length!==2||!parts[0]||!parts[1])return json(env,400,{valid:false,status:'invalid',reason:'Token format is not correct.'},extra);
- const expected=await hmac(env.SIGNING_SECRET,parts[0]);
- if(!await same(parts[1],expected)){await audit(env,'verification_failed',null,'signature');return json(env,200,{valid:false,status:'invalid',reason:'Signature does not match. Details may have been changed.'},extra)}
- let payload;try{payload=JSON.parse(decode(parts[0]))}catch{return json(env,200,{valid:false,status:'invalid',reason:'Token could not be read.'},extra)}
+ let payload;try{payload=normalizePayload(JSON.parse(decode(parts[0])))}catch{return json(env,200,{valid:false,status:'invalid',reason:'Token could not be read.'},extra)}
+ if(!payload||!payload.id)return json(env,200,{valid:false,status:'invalid',reason:'Token payload is missing a certificate ID.'},extra);
+ const kid=payload.kid||'v1',key=signingKeys(env)[kid];
+ if(!key){await audit(env,'verification_failed',payload.id,`unknown_kid:${kid}`);return json(env,200,{valid:false,status:'unknown_key',kid,reason:`Unknown signing key ID "${kid}". The issuer may have retired this key.`},extra)}
+ const expected=await hmac(key,parts[0]);
+ if(!await same(parts[1],expected)){await audit(env,'verification_failed',payload.id,'signature');return json(env,200,{valid:false,status:'invalid',kid,reason:'Signature does not match. Details may have been changed.'},extra)}
  const row=await env.DB.prepare('SELECT * FROM certificates WHERE id = ?').bind(payload.id).first();
  if(!row){await audit(env,'verification_failed',payload.id,'not_found');return json(env,200,{valid:false,status:'not_found',reason:'Certificate ID is not in the issuer record.'},extra)}
  const cert=publicCert(row);
@@ -120,9 +154,10 @@ export default{async fetch(req,env){
  const scope=url.pathname.startsWith('/api/verify')||url.pathname.startsWith('/api/certificates/')&&req.method==='GET'?'public':'issuer';
  const rl=rate(req,env,scope),extra={'X-Request-Id':requestId,...rl.headers};
  if(!rl.allowed)return json(env,429,{error:'Rate limit exceeded. Try again shortly.'},extra);
- if(!env.SIGNING_SECRET||!env.ISSUER_API_KEY||!env.DB)return json(env,500,{error:'Backend is not configured yet.'},extra);
+ let keys;try{keys=signingKeys(env)}catch(e){return json(env,500,{error:e.message},extra)}
+  if(!Object.keys(keys).length||!env.ISSUER_API_KEY||!env.DB)return json(env,500,{error:'Backend is not configured yet.'},extra);
  try{
-  if(url.pathname==='/health'&&req.method==='GET')return json(env,200,{ok:true,service:'certverify',version:VERSION,features:['expiry','lookup','search','stats','bulk','audit','revocation']},extra);
+  if(url.pathname==='/health'&&req.method==='GET')return json(env,200,{ok:true,service:'certverify',version:VERSION,features:['expiry','lookup','search','stats','bulk','audit','revocation','key-rotation','short-qr'],activeKid:env.ACTIVE_KID||'v1',keyIds:Object.keys(keys).sort()},extra);
   if(url.pathname==='/api/verify'&&['GET','POST'].includes(req.method))return verify(req,env,url,extra);
   const byId=url.pathname.match(/^\/api\/certificates\/([^/]+)$/);
   if(byId&&req.method==='GET')return lookup(env,decodeURIComponent(byId[1]),extra);

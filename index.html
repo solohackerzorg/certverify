@@ -55,7 +55,10 @@
       <label>Issue date<input id="issued" type="date"></label>
       <label>Expiry date<input id="expires" type="date"></label>
     </div>
-    <label id="secretWrap">Demo issuer secret key<input id="secret" type="password" value="demo-secret-change-me" autocomplete="off"></label>
+    <div class="formGrid two" id="demoKeyGrid">
+      <label id="secretWrap">Demo issuer secret key<input id="secret" type="password" value="demo-secret-change-me" autocomplete="off"></label>
+      <label id="kidWrap">Demo key ID (kid)<input id="kid" value="v1" maxlength="32" autocomplete="off"></label>
+    </div>
     <p class="note">Production secret keys must stay on the server. Never put a real signing secret in browser code.</p>
     <button id="issue" class="primary wide">Create signed certificate</button>
     <p id="issueMsg" class="message" role="status"></p>
@@ -67,6 +70,13 @@
         <div>
           <label>Verification token<textarea id="tokenOut" rows="5" readonly></textarea></label>
           <label>Share link<input id="shareLink" readonly></label>
+          <label>QR link type
+            <select id="qrMode">
+              <option value="short">Short ID link (recommended, least dense)</option>
+              <option value="token">Compact token link (works without record lookup)</option>
+            </select>
+          </label>
+          <p id="qrWarning" class="note" role="status"></p>
           <div class="row">
             <button id="copyToken">Copy token</button>
             <button id="copyLink">Copy link</button>
@@ -75,7 +85,7 @@
             <button id="printCert" class="primary">Print certificate</button>
           </div>
         </div>
-        <div class="qrBox"><div id="qr" aria-label="Verification QR code"></div><p class="note">Scan to verify</p></div>
+        <div class="qrBox"><div id="qr" aria-label="Verification QR code"></div><p class="note">Scan to verify. Print QR codes at least 25 mm wide, keep the white quiet zone, and test scanning before issuing.</p></div>
       </div>
     </div>
 
@@ -101,14 +111,15 @@ Usman Ali,Cyber Security,Example Institute,B,SEC-201,2026-12-14,</textarea></lab
       <p class="note">Paste a token, or search by certificate ID.</p>
     </div>
     <label>Verification token<textarea id="tokenIn" rows="6" placeholder="Paste the verification token here"></textarea></label>
-    <label id="verifySecretWrap">Demo issuer secret key<input id="verifySecret" type="password" value="demo-secret-change-me" autocomplete="off"></label>
+    <label id="verifySecretWrap">Demo issuer secret key (legacy kid v1)<input id="verifySecret" type="password" value="demo-secret-change-me" autocomplete="off"></label>
+    <label id="legacyKeysWrap">Legacy signing keys JSON (optional)<textarea id="legacyKeys" rows="3" placeholder='{"v1":"old-secret","v2":"new-secret"}' autocomplete="off"></textarea><span class="note">Demo only. Maps key IDs to old secrets so rotated certificates still verify. Never enter production secrets in a browser.</span></label>
     <button id="verify" class="primary wide">Verify token</button>
     <div class="divider"><span>or search by ID</span></div>
     <div class="inlineForm">
       <label>Certificate ID<input id="lookupId" placeholder="CV-..."></label>
       <button id="lookup">Search ID</button>
     </div>
-    <p class="note">ID search uses the backend API. In demo mode it checks certificates issued and saved in this browser.</p>
+    <p class="note">Short QR codes contain only the certificate ID. ID search uses the backend API; in demo mode it checks certificates issued and saved in this browser, so use the compact token link when the scanner will not have that record.</p>
     <div id="result" hidden></div>
     <hr>
     <div class="sectionHead">
@@ -186,7 +197,7 @@ Usman Ali,Cyber Security,Example Institute,B,SEC-201,2026-12-14,</textarea></lab
     <div class="steps">
       <article><span>1</span><div><strong>Certificate data</strong><p>Name, course, issuer, dates, grade and course code are placed in a small payload.</p></div></article>
       <article><span>2</span><div><strong>Signed token</strong><p>The payload is signed with HMAC-SHA256. In production the signing secret stays on the backend.</p></div></article>
-      <article><span>3</span><div><strong>QR and share link</strong><p>The verification link is printed as a QR code and can be copied or shared.</p></div></article>
+      <article><span>3</span><div><strong>Short QR link</strong><p>QR codes use a short certificate-ID link by default to stay easy to scan. A compact token link is available when record lookup is not possible.</p></div></article>
       <article><span>4</span><div><strong>Full verification</strong><p>Signature, database record, expiry and revocation status are checked before trust is shown.</p></div></article>
     </div>
   </section>

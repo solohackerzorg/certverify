@@ -34,9 +34,9 @@ let r=await call('/health');assert.equal(r.status,200);assert.ok(r.headers.get('
 r=await call('/api/certificates',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});assert.equal(r.status,401);
 r=await call('/api/certificates',{method:'POST',headers:auth,body:JSON.stringify({name:'Bad Date',course:'X',issuer:'Y',issued:'2026-02-30'})});assert.equal(r.status,400);
 r=await call('/api/certificates',{method:'POST',headers:auth,body:JSON.stringify({name:'Test Student',course:'Web Development',issuer:'Test Institute',grade:'A',issued:'2026-01-01',expires:'2027-01-01',courseCode:'WEB-101',metadata:{cohort:'2026'}})});
-assert.equal(r.status,201);const issued=await r.json();assert.equal(issued.certificate.expires,'2027-01-01');
+assert.equal(r.status,201);const issued=await r.json();assert.equal(issued.certificate.expires,'2027-01-01');assert.equal(issued.certificate.kid,'v1');assert.equal(issued.verificationPath,'/api/certificates/'+issued.certificate.id);const compact=JSON.parse(Buffer.from(issued.token.split('.')[0],'base64url'));assert.equal(compact.n,'Test Student');assert.equal(compact.name,undefined);
 r=await call('/api/verify?token='+encodeURIComponent(issued.token));let out=await r.json();assert.equal(out.valid,true);
-const[body,sig]=issued.token.split('.'),payload=JSON.parse(Buffer.from(body,'base64url'));payload.name='Changed';
+const[body,sig]=issued.token.split('.'),payload=JSON.parse(Buffer.from(body,'base64url'));payload.n='Changed';
 r=await call('/api/verify?token='+encodeURIComponent(Buffer.from(JSON.stringify(payload)).toString('base64url')+'.'+sig));out=await r.json();assert.equal(out.valid,false);
 r=await call('/api/certificates/'+issued.certificate.id);out=await r.json();assert.equal(out.found,true);assert.equal(out.certificate.metadata,undefined);
 r=await call('/api/certificates/bulk',{method:'POST',headers:auth,body:JSON.stringify({certificates:[{name:'Bulk One',course:'Security',issuer:'Test Institute'},{name:'Bulk Two',course:'Security',issuer:'Test Institute',issued:'2020-01-01',expires:'2020-12-31'}]})});
@@ -52,3 +52,24 @@ const limitedEnv={...env,RATE_LIMIT_PER_MINUTE:'1'};
 let lr=await worker.fetch(new Request('https://api.example/health',{headers:{'CF-Connecting-IP':'203.0.113.9'}}),limitedEnv);assert.equal(lr.status,200);
 lr=await worker.fetch(new Request('https://api.example/health',{headers:{'CF-Connecting-IP':'203.0.113.9'}}),limitedEnv);assert.equal(lr.status,429);assert.ok(lr.headers.get('retry-after'));
 console.log('All CertVerify backend tests passed.');
+
+// Key rotation: old v1 certificates still verify after v2 becomes active.
+const rotatedEnv={...env,SIGNING_KEYS:JSON.stringify({v1:'test-signing-secret',v2:'rotated-secret'}),ACTIVE_KID:'v2'};
+let rr=await worker.fetch(new Request('https://api.example/api/verify?token='+encodeURIComponent(bulk.certificates[0].token)),rotatedEnv);
+let rout=await rr.json();assert.equal(rout.valid,true);
+rr=await worker.fetch(new Request('https://api.example/api/certificates',{method:'POST',headers:auth,body:JSON.stringify({name:'Rotated',course:'Security',issuer:'Test Institute'})}),rotatedEnv);
+assert.equal(rr.status,201);const rotated=await rr.json();assert.equal(rotated.certificate.kid,'v2');
+rr=await worker.fetch(new Request('https://api.example/api/verify?token='+encodeURIComponent(rotated.token)),rotatedEnv);
+rout=await rr.json();assert.equal(rout.valid,true);
+const unknownPayload={v:3,kid:'v9',i:rotated.certificate.id,n:'Rotated',c:'Security',u:'Test Institute',d:'2026-01-01'};
+const unknownBody=Buffer.from(JSON.stringify(unknownPayload)).toString('base64url');
+rr=await worker.fetch(new Request('https://api.example/api/verify?token='+encodeURIComponent(unknownBody+'.invalid')),rotatedEnv);
+rout=await rr.json();assert.equal(rout.status,'unknown_key');assert.match(rout.reason,/Unknown signing key ID "v9"/);
+// Legacy long-key token without kid verifies with SIGNING_SECRET as v1.
+const legacyPayload={v:2,id:bulk.certificates[0].certificate.id,name:'Bulk One',course:'Security',issuer:'Test Institute',issued:'2026-01-01'};
+const legacyBody=Buffer.from(JSON.stringify(legacyPayload)).toString('base64url');
+const {createHmac}=await import('node:crypto');
+const legacyToken=legacyBody+'.'+createHmac('sha256','test-signing-secret').update(legacyBody).digest('base64url');
+rr=await worker.fetch(new Request('https://api.example/api/verify?token='+encodeURIComponent(legacyToken)),rotatedEnv);
+rout=await rr.json();assert.equal(rout.valid,true);
+console.log('Key rotation and compact token tests passed.');

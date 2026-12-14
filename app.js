@@ -15,7 +15,7 @@ function updateMode(){
  const api=$('mode').value==='api';
  $('modeLabel').textContent=api?'Issuer API mode':'Demo mode';
  $('modeText').textContent=api?'Issuing and records use your backend API. Signing secret stays on the server.':'Signing happens in this browser for demonstration. Connect the backend API for production issuing.';
- $('secretWrap').hidden=api;$('verifySecretWrap').hidden=api;
+ $('demoKeyGrid').hidden=api;$('verifySecretWrap').hidden=api;$('legacyKeysWrap').hidden=api;
 }
 $('mode').onchange=updateMode;
 $('saveSettings').onclick=()=>{const s=settings();store.set('certverify-settings',{mode:s.mode,apiBase:s.apiBase});sessionStorage.setItem('certverify-api-key',s.apiKey);updateMode();$('settingsMsg').textContent='Settings saved. Issuer key is kept only for this tab session.';refreshIssuer();};
@@ -28,21 +28,27 @@ async function api(path,options={}){
 }
 $('testApi').onclick=async()=>{try{const d=await api('/health');$('settingsMsg').textContent=`API connected: ${d.service} v${d.version||''}`;}catch(e){$('settingsMsg').textContent=e.message;}};
 function certData(){return{name:$('name').value,course:$('course').value,issuer:$('issuer').value,grade:$('grade').value,courseCode:$('courseCode').value,recipientEmail:$('recipientEmail').value,issued:$('issued').value,expires:$('expires').value}}
-function shareUrl(token,id){return location.origin+location.pathname+'?token='+encodeURIComponent(token)+(id?'&id='+encodeURIComponent(id):'')}
+function baseUrl(){return location.origin+location.pathname}
+function shareUrl(token,id,mode){return mode==='token'?tokenVerificationUrl(baseUrl(),token,id):shortVerificationUrl(baseUrl(),id)}
+function legacyKeys(){const raw=$('legacyKeys').value.trim();if(!raw)return{};const parsed=JSON.parse(raw);if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Legacy signing keys must be a JSON object mapping key IDs to secrets.');return parsed;}
+function drawQr(el,link,size){el.innerHTML='';new QRCode(el,{text:link,width:size,height:size,correctLevel:QRCode.CorrectLevel.M});}
+function updateQr(){
+ if(!last)return;const link=shareUrl(last.token,last.certificate.id,$('qrMode').value),density=qrDensity(link);
+ $('shareLink').value=link;$('qrWarning').textContent=density.warning||`QR link length: ${density.length} characters (${density.level} density).`;
+ drawQr($('qr'),link,240);drawQr($('printQr'),link,150);$('printLink').textContent='Verify this certificate: '+link;
+}
 function saveDemoRecord(cert,token){const rows=store.get('certverify-records',[]).filter(r=>r.id!==cert.id);rows.unshift({...cert,token,status:cert.status||'valid'});store.set('certverify-records',rows.slice(0,200));}
 function showIssued(cert,token){
  last={certificate:cert,token};$('issuedBox').hidden=false;$('tokenOut').value=token;$('tokenIn').value=token;$('lookupId').value=cert.id;
- const link=shareUrl(token,cert.id);$('shareLink').value=link;
  $('issuedSummary').innerHTML=`<strong>${esc(cert.name)}</strong> · ${esc(cert.course)}<br><span class="badge valid">valid</span> ID ${esc(cert.id)} · Issued ${esc(cert.issued)}${cert.expires?' · Expires '+esc(cert.expires):''}`;
- $('qr').innerHTML='';new QRCode($('qr'),{text:link,width:220,height:220});
  $('printName').textContent=cert.name;$('printCourse').textContent=cert.course;$('printIssuer').textContent=cert.issuer;$('printId').textContent=cert.id;
  $('printMeta').textContent=`Grade: ${cert.grade||'Not stated'}${cert.courseCode?' · Course code: '+cert.courseCode:''} · Issued: ${cert.issued}${cert.expires?' · Expires: '+cert.expires:''}`;
- $('printLink').textContent='Verify this certificate: '+link;$('printQr').innerHTML='';new QRCode($('printQr'),{text:link,width:130,height:130});
+ updateQr();
 }
 $('issue').onclick=async()=>{
  try{$('issueMsg').textContent='Issuing...';const data=certData();
   if(settings().mode==='api'){const d=await api('/api/certificates',{method:'POST',auth:true,body:JSON.stringify(data)});showIssued(d.certificate,d.token);}
-  else{const d=await issueCertificate(data,$('secret').value);showIssued(d.payload,d.token);saveDemoRecord(d.payload,d.token);}
+  else{const d=await issueCertificate(data,$('secret').value,{kid:$('kid').value});showIssued(d.payload,d.token);saveDemoRecord(d.payload,d.token);}
   $('issueMsg').textContent='Certificate issued successfully.';refreshIssuer();
  }catch(e){$('issueMsg').textContent=e.message;}
 };
@@ -50,8 +56,9 @@ async function copyText(text,msg){await navigator.clipboard.writeText(text);aler
 $('copyToken').onclick=()=>copyText($('tokenOut').value,'Token copied.');
 $('copyLink').onclick=()=>copyText($('shareLink').value,'Verification link copied.');
 $('shareLinkBtn').onclick=async()=>{const data={title:'Certificate verification',text:'Verify this certificate',url:$('shareLink').value};if(navigator.share)await navigator.share(data);else await copyText(data.url,'Verification link copied.');};
-$('downloadCert').onclick=()=>{if(!last)return;const c=last.certificate;const text=`Certificate record\nID: ${c.id}\nName: ${c.name}\nCourse: ${c.course}\nIssuer: ${c.issuer}\nIssued: ${c.issued}\nExpires: ${c.expires||'No expiry'}\nGrade: ${c.grade||''}\nCourse code: ${c.courseCode||''}\nVerification link: ${$('shareLink').value}\nToken: ${last.token}`;download(text,'certificate-record.txt','text/plain');};
+$('downloadCert').onclick=()=>{if(!last)return;const c=last.certificate;const text=`Certificate record\nID: ${c.id}\nName: ${c.name}\nCourse: ${c.course}\nIssuer: ${c.issuer}\nIssued: ${c.issued}\nExpires: ${c.expires||'No expiry'}\nGrade: ${c.grade||''}\nCourse code: ${c.courseCode||''}\nShort verification link: ${shareUrl(last.token,c.id)}\nToken verification link: ${shareUrl(last.token,c.id,'token')}\nToken: ${last.token}`;download(text,'certificate-record.txt','text/plain');};
 $('printCert').onclick=()=>window.print();
+$('qrMode').onchange=updateQr;
 function download(text,name,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
 $('csvFile').onchange=async e=>{const f=e.target.files[0];if(f)$('csvText').value=await f.text();previewCsv();};
 function previewCsv(){
@@ -63,13 +70,13 @@ $('previewCsv').onclick=previewCsv;
 $('bulkIssue').onclick=async()=>{
  try{previewCsv();if(csvRows.length>100)throw new Error('Bulk issuing supports up to 100 rows at a time.');
   if(settings().mode==='api'){const d=await api('/api/certificates/bulk',{method:'POST',auth:true,body:JSON.stringify({certificates:csvRows})});bulkResults=d.certificates;}
-  else{bulkResults=[];for(const row of csvRows){const d=await issueCertificate(row,$('secret').value);bulkResults.push({certificate:d.payload,token:d.token});saveDemoRecord(d.payload,d.token);}}
+  else{bulkResults=[];for(const row of csvRows){const d=await issueCertificate(row,$('secret').value,{kid:$('kid').value});bulkResults.push({certificate:d.payload,token:d.token});saveDemoRecord(d.payload,d.token);}}
   $('downloadBulk').disabled=false;
   $('bulkBox').innerHTML=`<p><strong>${bulkResults.length} certificates issued.</strong></p><table><thead><tr><th>ID</th><th>Name</th><th>Course</th><th>Verification link</th></tr></thead><tbody>`+bulkResults.map(r=>`<tr><td>${esc(r.certificate.id)}</td><td>${esc(r.certificate.name)}</td><td>${esc(r.certificate.course)}</td><td><a href="${esc(shareUrl(r.token,r.certificate.id))}">Open</a></td></tr>`).join('')+'</tbody></table>';
   refreshIssuer();
  }catch(e){$('bulkBox').innerHTML='<p class="message">'+esc(e.message)+'</p>';}
 };
-$('downloadBulk').onclick=()=>{const rows=bulkResults.map(r=>({id:r.certificate.id,name:r.certificate.name,course:r.certificate.course,issuer:r.certificate.issuer,issued:r.certificate.issued,expires:r.certificate.expires||'',verificationLink:shareUrl(r.token,r.certificate.id),token:r.token}));download(toCSV(rows,['id','name','course','issuer','issued','expires','verificationLink','token']),'certverify-bulk-results.csv','text/csv');};
+$('downloadBulk').onclick=()=>{const rows=bulkResults.map(r=>({id:r.certificate.id,name:r.certificate.name,course:r.certificate.course,issuer:r.certificate.issuer,issued:r.certificate.issued,expires:r.certificate.expires||'',verificationLink:shareUrl(r.token,r.certificate.id),tokenVerificationLink:shareUrl(r.token,r.certificate.id,'token'),token:r.token}));download(toCSV(rows,['id','name','course','issuer','issued','expires','verificationLink','tokenVerificationLink','token']),'certverify-bulk-results.csv','text/csv');};
 function addHistory(label,status){
  const rows=store.get('certverify-history',[]);rows.unshift({label,status,at:new Date().toLocaleString()});store.set('certverify-history',rows.slice(0,20));renderHistory();
 }
@@ -87,7 +94,7 @@ function showResult(valid,status,cert,reason){
 $('verify').onclick=async()=>{
  try{
   if(settings().mode==='api'){const d=await api('/api/verify',{method:'POST',body:JSON.stringify({token:$('tokenIn').value})});showResult(d.valid,d.status,d.certificate,d.reason);}
-  else{const revoked=store.get('certverify-revoked',[]);const d=await verifyToken($('tokenIn').value,$('verifySecret').value,{revokedIds:revoked});showResult(d.valid,d.status,d.payload,d.reason);}
+  else{const revoked=store.get('certverify-revoked',[]);const d=await verifyToken($('tokenIn').value,$('verifySecret').value,{revokedIds:revoked,legacyKeys:legacyKeys()});showResult(d.valid,d.status,d.payload,d.reason);}
  }catch(e){showResult(false,'invalid',null,e.message);}
 };
 $('lookup').onclick=async()=>{
@@ -161,4 +168,4 @@ document.querySelectorAll('[data-tab-link]').forEach(a=>a.onclick=e=>{e.preventD
 const startTab=params.get('token')||params.get('id')?'verify':location.hash.replace('#','');
 showTab(tabNames.includes(startTab)?startTab:'issue');
 applySettings();renderHistory();refreshIssuer();
-if(params.get('token'))$('verify').click();
+if(params.get('token'))$('verify').click();else if(params.get('id'))$('lookup').click();

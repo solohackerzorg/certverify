@@ -25,15 +25,16 @@ The flow is kept close to the ASTRIV certificate verification model:
 1. The issuer enters the certificate details: student name, course, issuer, issue date and grade.
 2. Those details are placed in a small payload with a certificate ID.
 3. The payload is encoded and signed with HMAC-SHA256 using the issuer secret key.
-4. The signed token is placed in a public verification link and QR code for the printed or digital certificate.
-5. When someone scans the QR code or pastes the token, the signature is calculated again and compared.
+4. The QR code uses a short certificate-ID verification link by default, so it stays easy to scan. A compact signed-token link is also available when record lookup is not possible.
+5. When someone scans the QR code, the issuer record is checked. When a token is pasted, its key ID selects the correct signing key and the signature is calculated again and compared.
 6. If the signature matches, the certificate details are shown as verified. If any detail was changed, or the wrong issuer key is used, verification fails.
 
 In a production deployment, signing should happen through a protected issuer backend, certificate IDs should be stored in a database, and revoked certificates should be rejected during public verification.
 
 ## Features
 
-- Signed HMAC-SHA256 tokens and QR verification links
+- Signed HMAC-SHA256 tokens with key IDs (`kid`) for safe key rotation
+- Short ID QR links by default, compact token links when lookup is unavailable, and QR density warnings
 - Certificate expiry dates and expired status
 - Revocation with reason, checked against the issuer record
 - Public lookup by certificate ID
@@ -63,6 +64,12 @@ npm test
 ## Important security note
 
 The browser demo lets the user type a secret key so the signing process can be understood and tested. In a production system, the secret key must stay on a server. Certificates should be signed through a protected backend API, and the public verification page should only check tokens.
+
+## Key rotation and QR density
+
+Every new token carries a `kid`. Verification uses that ID to select the matching secret, so an institute can start signing with a new key while old certificates continue to verify with the retained legacy key. Old tokens without a `kid` are treated as `v1` and verify with the legacy `SIGNING_SECRET`. An unknown `kid` fails clearly instead of looking like a tampered certificate.
+
+QR codes encode only `?id=CV-...` by default. The full signed token is still available as a compact token link for offline or cross-browser demo checks, but long names and course titles make that QR denser. The interface warns when a link is long. Print QR codes at least 25 mm wide, keep the white quiet zone around them, use error-correction level M, and test scanning on an older phone before a print run.
 
 ## Backend
 
