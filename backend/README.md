@@ -1,54 +1,53 @@
 # CertVerify backend
 
-This backend moves certificate signing from the browser to a server. It is ready to deploy on Cloudflare Workers with a D1 database; deployment needs the account owner to sign in to Cloudflare and set the secrets described below.
+Cloudflare Worker API with a D1 database. Signing happens on the server, so the signing secret never reaches a browser.
 
-## What changed in this design
+## Endpoints
 
-The live demo signs in the browser, so the secret key is visible to whoever
-uses the page. This backend moves signing to a server:
+Public:
 
-- `POST /api/certificates` issues a certificate. It needs the issuer key as a
-  Bearer token, signs the token on the server with `SIGNING_SECRET`, and
-  stores the certificate record.
-- `GET /api/verify?token=...` is public. It checks the signature and then
-  checks the database, so a revoked certificate fails even though its
-  signature is still mathematically correct.
-- `POST /api/certificates/:id/revoke` cancels a certificate, issuer key only.
-- `GET /health` confirms the API is up.
+- `GET /health` service status, version and feature list
+- `GET /api/verify?token=...` verify a signed token
+- `POST /api/verify` with JSON `{ "token": "..." }`
+- `GET /api/certificates/:id` public lookup by certificate ID, without exposing the token
+
+Issuer only, with `Authorization: Bearer <ISSUER_API_KEY>`:
+
+- `POST /api/certificates` issue one certificate
+- `POST /api/certificates/bulk` issue 1 to 100 certificates; invalid rows stop the whole batch before issuing
+- `GET /api/certificates?q=&status=&issuer=&limit=&offset=` search and list records
+- `GET /api/stats` totals for valid, expired, revoked, issuers and courses
+- `GET /api/audit?certificateId=&action=&limit=&offset=` audit events
+- `POST /api/certificates/:id/revoke` revoke with optional JSON reason
+
+Certificate fields: `name`, `course`, `issuer`, `grade`, `courseCode`, `recipientEmail`, `issued`, `expires`, and `metadata` object. Dates must be real `YYYY-MM-DD` dates and expiry cannot be before issue.
+
+Verification checks the signature, the database record, revocation and expiry. A mathematically correct signature is not enough for a revoked or expired certificate.
+
+## Rate limiting
+
+Responses include `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` and `X-Request-Id`. The built-in limiter is in memory per Worker isolate, so it is a useful guardrail but not a globally exact quota. For strict production limits, put Cloudflare rate limiting rules in front of the Worker. Set `RATE_LIMIT_PER_MINUTE` in `wrangler.toml` vars.
 
 ## Files
 
-- `worker.js` - the API (Cloudflare Worker, no dependencies)
-- `schema.sql` - the D1 database table
-- `wrangler.toml.example` - deployment config template, no secrets inside
-- `test.mjs` - local tests with an in-memory database stand-in
+- `worker.js` API, no dependencies
+- `schema.sql` fresh database schema
+- `migrations/0002_advanced.sql` upgrade for the first schema
+- `wrangler.toml.example` deployment template, no secrets
+- `test.mjs` local tests with an in-memory D1 stand-in
 
-Tests run and passing: unauthorised issuing is rejected, authorised issuing
-works, a fresh token verifies, a tampered name fails, and a revoked
-certificate fails verification.
+## Deployment
 
-## Why Cloudflare Workers + D1
+1. Create the D1 database and copy its ID into `wrangler.toml`.
+2. Apply `schema.sql` for a fresh database, or the migration for an existing first-version database.
+3. Set secrets with `wrangler secret put SIGNING_SECRET` and `wrangler secret put ISSUER_API_KEY`.
+4. Deploy the Worker.
+5. In CertVerify settings, choose Issuer API mode and enter the Worker URL. Enter the issuer key only on a trusted issuer device; the page keeps it in tab session storage only.
 
-The front end stays on GitHub Pages. The Worker is the small API layer and D1
-is the certificate record store, so there is no server to maintain and the
-signing secret never reaches a browser. Account limits and pricing should be
-confirmed on his Cloudflare account at deploy time.
+## Tests
 
-## One honest warning
+```bash
+node backend/test.mjs
+```
 
-The issuer key must not sit in a public web page either. Issuing should
-happen from a protected issuer dashboard or a local tool that sends the key
-only to the API. The public page should only verify. That split is what makes
-the production version actually secure.
-
-## Deployment steps
-
-1. Sign in to Cloudflare so the Worker and D1 database can be created under the account owner.
-2. Copy `wrangler.toml.example` to `wrangler.toml` and fill in the D1 database ID.
-3. Apply `schema.sql` to the D1 database.
-4. Set `SIGNING_SECRET` and `ISSUER_API_KEY` as Worker secrets, never in chat and never committed to GitHub.
-5. Deploy the Worker and point the front end verification page at the API.
-
-After the API is live, the front end gets one update: remove the secret-key
-field, point verification at the API, and keep issuing behind the protected
-issuer route.
+Covered: authorisation, validation, issuing, tampering, lookup, bulk issuing, expiry, search, stats, revocation, audit log and invalid bulk batches.

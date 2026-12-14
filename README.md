@@ -1,6 +1,6 @@
 # CertVerify
 
-CertVerify is a small open source tool for issuing and checking certificates with signed tokens and QR codes.
+CertVerify is an advanced open source system for issuing and checking certificates with signed tokens and QR codes.
 
 An institute enters the student name, course, issuer, date and grade. The tool creates a signed token that can be printed as a QR code on the certificate. Anyone can scan the code or paste the token to confirm the details. If a detail is changed after issuing, the signature check fails.
 
@@ -31,6 +31,21 @@ The flow is kept close to the ASTRIV certificate verification model:
 
 In a production deployment, signing should happen through a protected issuer backend, certificate IDs should be stored in a database, and revoked certificates should be rejected during public verification.
 
+## Features
+
+- Signed HMAC-SHA256 tokens and QR verification links
+- Certificate expiry dates and expired status
+- Revocation with reason, checked against the issuer record
+- Public lookup by certificate ID
+- Bulk issuing from CSV, up to 100 certificates per API request
+- Printable certificate view with QR code
+- Copy and share verification links
+- Verification history in the browser
+- Issuer dashboard with search, status filters and statistics
+- Audit log for issuing, verification, bulk issuing and revocation events
+- API rate-limit headers and a simple per-isolate limiter
+- Demo mode for learning, API mode for production issuing
+
 ## Run it
 
 Open `index.html` in a browser, or serve the folder:
@@ -42,7 +57,7 @@ python3 -m http.server 8000
 ## Tests
 
 ```bash
-node tests/token.test.js
+npm test
 ```
 
 ## Important security note
@@ -55,11 +70,10 @@ A production backend is included in `backend/`: a Cloudflare Worker API with a D
 
 ## Roadmap
 
-- Backend signing API with issuer accounts
-- Public verification pages by certificate ID
-- Revocation list for cancelled certificates
-- Bulk certificate issuing from CSV
-- Printable certificate templates with QR codes
+- Issuer accounts with separate API keys per institute
+- Custom printable templates and institute branding
+- Email delivery of verification links
+- Public verification pages with institute profiles
 
 ## Open source
 

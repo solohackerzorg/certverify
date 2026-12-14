@@ -1,23 +1,38 @@
-// CertVerify token format: base64url(payload).base64url(HMAC-SHA256 signature)
-// Works in browser (Web Crypto) and Node (crypto) for tests.
+// CertVerify token: base64url(payload).base64url(HMAC-SHA256 signature)
 function b64urlEncode(str){const b=typeof Buffer!=='undefined'?Buffer.from(str,'utf8').toString('base64'):btoa(unescape(encodeURIComponent(str)));return b.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
-function b64urlDecode(str){const b=str.replace(/-/g,'+').replace(/_/g,'/');return typeof Buffer!=='undefined'?Buffer.from(b,'base64').toString('utf8'):decodeURIComponent(escape(atob(b)));}
+function b64urlDecode(str){const b=str.replace(/-/g,'+').replace(/_/g,'/');const pad='='.repeat((4-b.length%4)%4);return typeof Buffer!=='undefined'?Buffer.from(b+pad,'base64').toString('utf8'):decodeURIComponent(escape(atob(b+pad)));}
 async function hmac(secret,message){
  if(typeof require!=='undefined'&&typeof window==='undefined'){const c=require('crypto');return c.createHmac('sha256',secret).update(message).digest('base64url');}
  const enc=new TextEncoder();const key=await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
  const sig=await crypto.subtle.sign('HMAC',key,enc.encode(message));
  return btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 }
+function isDate(s){if(!/^\d{4}-\d{2}-\d{2}$/.test(s||''))return false;const d=new Date(s+'T00:00:00Z');return !isNaN(d)&&d.toISOString().slice(0,10)===s;}
+function validateCertificate(data){
+ if(!data||typeof data!=='object')throw new Error('Certificate data is required.');
+ const clean=(v,max)=>String(v??'').trim().slice(0,max);
+ const out={name:clean(data.name,120),course:clean(data.course,160),issuer:clean(data.issuer,120),grade:clean(data.grade,40),courseCode:clean(data.courseCode,40),issued:clean(data.issued,10)||new Date().toISOString().slice(0,10),expires:clean(data.expires,10)};
+ if(!out.name||!out.course||!out.issuer)throw new Error('Name, course and issuer are required.');
+ if(!isDate(out.issued))throw new Error('Issue date must be a real date.');
+ if(out.expires&&(!isDate(out.expires)||out.expires<out.issued))throw new Error('Expiry date must be on or after the issue date.');
+ return out;
+}
 async function issueCertificate(data,secret){
- const payload={v:1,id:data.id||('CV-'+Date.now().toString(36).toUpperCase()),name:data.name,course:data.course,issuer:data.issuer,issued:data.issued||new Date().toISOString().slice(0,10),grade:data.grade||''};
- const body=b64urlEncode(JSON.stringify(payload));const sig=await hmac(secret,body);
- return {payload,token:body+'.'+sig};
+ if(!secret)throw new Error('Issuer secret key is required in demo mode.');
+ const clean=validateCertificate(data);
+ const payload={v:2,id:data.id||('CV-'+Date.now().toString(36).toUpperCase()+'-'+Math.random().toString(36).slice(2,8).toUpperCase()),...clean};
+ const body=b64urlEncode(JSON.stringify(payload));return{payload,token:body+'.'+await hmac(secret,body)};
 }
-async function verifyToken(token,secret){
- try{const [body,sig]=String(token).trim().split('.');if(!body||!sig)return{valid:false,reason:'Token format is not correct.'};
- const expected=await hmac(secret,body);
- if(expected!==sig)return{valid:false,reason:'Signature does not match. The certificate details may have been changed, or the wrong issuer key was used.'};
- return{valid:true,payload:JSON.parse(b64urlDecode(body))};}
- catch(e){return{valid:false,reason:'Token could not be read.'};}
+async function verifyToken(token,secret,options={}){
+ try{
+  const parts=String(token).trim().split('.');if(parts.length!==2||!parts[0]||!parts[1])return{valid:false,status:'invalid',reason:'Token format is not correct.'};
+  const expected=await hmac(secret,parts[0]);
+  if(expected!==parts[1])return{valid:false,status:'invalid',reason:'Signature does not match. The certificate details may have been changed, or the wrong issuer key was used.'};
+  const payload=JSON.parse(b64urlDecode(parts[0]));
+  const today=options.today||new Date().toISOString().slice(0,10);
+  if(payload.expires&&payload.expires<today)return{valid:false,status:'expired',reason:'This certificate has expired.',payload};
+  if((options.revokedIds||[]).includes(payload.id))return{valid:false,status:'revoked',reason:'This certificate has been revoked.',payload};
+  return{valid:true,status:'valid',payload};
+ }catch(e){return{valid:false,status:'invalid',reason:'Token could not be read.'};}
 }
-if(typeof module!=='undefined')module.exports={issueCertificate,verifyToken,b64urlEncode,b64urlDecode};
+if(typeof module!=='undefined')module.exports={issueCertificate,verifyToken,validateCertificate,b64urlEncode,b64urlDecode};

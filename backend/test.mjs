@@ -1,65 +1,54 @@
-// Local test with an in-memory stand-in for D1. Run: node test.mjs
-import worker from "./worker.js";
-
-const rows = new Map();
-const DB = {
-  prepare(sql) {
-    return {
-      bind(...args) {
-        return {
-          async run() {
-            if (sql.startsWith("INSERT")) {
-              const [id, name, course, issuer, grade, issued, token] = args;
-              rows.set(id, { id, name, course, issuer, grade, issued, token, status: "valid" });
-              return { meta: { changes: 1 } };
-            }
-            if (sql.startsWith("UPDATE")) {
-              const row = rows.get(args[0]);
-              if (!row) return { meta: { changes: 0 } };
-              row.status = "revoked";
-              return { meta: { changes: 1 } };
-            }
-            throw new Error("Unexpected SQL: " + sql);
-          },
-          async first() {
-            return rows.get(args[0]) || null;
-          },
-        };
-      },
-    };
-  },
-};
-const env = { DB, SIGNING_SECRET: "test-signing-secret", ISSUER_API_KEY: "test-issuer-key" };
-const call = (path, opts = {}) => worker.fetch(new Request("https://api.example" + path, opts), env);
-const auth = { Authorization: "Bearer test-issuer-key", "Content-Type": "application/json" };
-
-let r = await call("/api/certificates", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-console.assert(r.status === 401, "unauthorised issue must be rejected");
-
-r = await call("/api/certificates", {
-  method: "POST", headers: auth,
-  body: JSON.stringify({ name: "Test Student", course: "Web Development", issuer: "Test Institute", grade: "A", issued: "2026-12-14" }),
-});
-console.assert(r.status === 201, "authorised issue must succeed");
-const { certificate, token } = await r.json();
-
-r = await call("/api/verify?token=" + encodeURIComponent(token));
-let out = await r.json();
-console.assert(out.valid === true && out.certificate.id === certificate.id, "fresh token must verify");
-
-// Tamper with the payload: same signature, changed name.
-const [body, sig] = token.split(".");
-const payload = JSON.parse(Buffer.from(body, "base64url").toString());
-payload.name = "Changed Name";
-const tampered = Buffer.from(JSON.stringify(payload)).toString("base64url") + "." + sig;
-r = await call("/api/verify?token=" + encodeURIComponent(tampered));
-out = await r.json();
-console.assert(out.valid === false, "tampered token must fail");
-
-r = await call(`/api/certificates/${certificate.id}/revoke`, { method: "POST", headers: auth });
-console.assert(r.status === 200, "revoke must succeed");
-r = await call("/api/verify?token=" + encodeURIComponent(token));
-out = await r.json();
-console.assert(out.valid === false && /revoked/.test(out.reason), "revoked certificate must fail verification");
-
-console.log("All CertVerify backend tests passed.");
+import assert from 'node:assert/strict';
+import worker from './worker.js';
+const certs=new Map(), audits=[];
+function matches(row,sql,args){
+ let i=0;
+ if(sql.includes('(id LIKE')){const q=args[i].slice(1,-1).toLowerCase();i+=4;if(![row.id,row.name,row.course,row.issuer].some(x=>x.toLowerCase().includes(q)))return false}
+ if(sql.includes('issuer = ?')){if(row.issuer!==args[i++])return false}
+ if(sql.includes("status = 'revoked'")&&row.status!=='revoked')return false;
+ const today=new Date().toISOString().slice(0,10);
+ if(sql.includes("expires < date('now')")&&!(row.status==='valid'&&row.expires&&row.expires<today))return false;
+ if(sql.includes("expires >= date('now')")&&!(row.status==='valid'&&(!row.expires||row.expires>=today)))return false;
+ return true;
+}
+const DB={prepare(sql){const make=(args)=>({
+ async run(){
+  if(sql.startsWith('INSERT INTO certificates')){const[id,name,course,issuer,grade,course_code,recipient_email,issued,expires,metadata,token]=args;certs.set(id,{id,name,course,issuer,grade,course_code,recipient_email,issued,expires,metadata,token,status:'valid',created_at:new Date().toISOString(),revoked_at:null,revoked_reason:''});return{meta:{changes:1}}}
+  if(sql.startsWith('INSERT INTO audit_logs')){audits.push({id:audits.length+1,action:args[0],certificate_id:args[1],detail:args[2],created_at:new Date().toISOString()});return{meta:{changes:1}}}
+  if(sql.startsWith('UPDATE certificates')){const row=certs.get(args[1]);if(!row||row.status!=='valid')return{meta:{changes:0}};row.status='revoked';row.revoked_reason=args[0];row.revoked_at=new Date().toISOString();return{meta:{changes:1}}}
+  throw new Error('Unexpected run SQL '+sql);
+ },
+ async first(){
+  if(sql.includes('COUNT(*)')){const rows=[...certs.values()],today=new Date().toISOString().slice(0,10);return{total:rows.length,valid:rows.filter(r=>r.status==='valid'&&(!r.expires||r.expires>=today)).length,revoked:rows.filter(r=>r.status==='revoked').length,expired:rows.filter(r=>r.status==='valid'&&r.expires&&r.expires<today).length,issuers:new Set(rows.map(r=>r.issuer)).size,courses:new Set(rows.map(r=>r.course)).size}}
+  return certs.get(args[0])||null;
+ },
+ async all(){
+  if(sql.includes('FROM audit_logs')){let rows=[...audits].reverse(),i=0;if(sql.includes('certificate_id = ?')){const v=args[i++];rows=rows.filter(r=>r.certificate_id===v)}if(sql.includes('action = ?')){const v=args[i++];rows=rows.filter(r=>r.action===v)}return{results:rows.slice(args[i+1],args[i+1]+args[i])}}
+  const limit=args.at(-2),offset=args.at(-1);return{results:[...certs.values()].filter(r=>matches(r,sql,args)).slice(offset,offset+limit)};
+ }
+});return{bind:(...args)=>make(args),...make([])}}};
+const env={DB,SIGNING_SECRET:'test-signing-secret',ISSUER_API_KEY:'test-issuer-key',RATE_LIMIT_PER_MINUTE:'1000'};
+const call=(path,opts={})=>worker.fetch(new Request('https://api.example'+path,opts),env);
+const auth={'Authorization':'Bearer test-issuer-key','Content-Type':'application/json'};
+let r=await call('/health');assert.equal(r.status,200);assert.ok(r.headers.get('x-ratelimit-limit'));
+r=await call('/api/certificates',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});assert.equal(r.status,401);
+r=await call('/api/certificates',{method:'POST',headers:auth,body:JSON.stringify({name:'Bad Date',course:'X',issuer:'Y',issued:'2026-02-30'})});assert.equal(r.status,400);
+r=await call('/api/certificates',{method:'POST',headers:auth,body:JSON.stringify({name:'Test Student',course:'Web Development',issuer:'Test Institute',grade:'A',issued:'2026-01-01',expires:'2027-01-01',courseCode:'WEB-101',metadata:{cohort:'2026'}})});
+assert.equal(r.status,201);const issued=await r.json();assert.equal(issued.certificate.expires,'2027-01-01');
+r=await call('/api/verify?token='+encodeURIComponent(issued.token));let out=await r.json();assert.equal(out.valid,true);
+const[body,sig]=issued.token.split('.'),payload=JSON.parse(Buffer.from(body,'base64url'));payload.name='Changed';
+r=await call('/api/verify?token='+encodeURIComponent(Buffer.from(JSON.stringify(payload)).toString('base64url')+'.'+sig));out=await r.json();assert.equal(out.valid,false);
+r=await call('/api/certificates/'+issued.certificate.id);out=await r.json();assert.equal(out.found,true);assert.equal(out.certificate.metadata,undefined);
+r=await call('/api/certificates/bulk',{method:'POST',headers:auth,body:JSON.stringify({certificates:[{name:'Bulk One',course:'Security',issuer:'Test Institute'},{name:'Bulk Two',course:'Security',issuer:'Test Institute',issued:'2020-01-01',expires:'2020-12-31'}]})});
+assert.equal(r.status,201);const bulk=await r.json();assert.equal(bulk.count,2);
+r=await call('/api/verify?token='+encodeURIComponent(bulk.certificates[1].token));out=await r.json();assert.equal(out.status,'expired');
+r=await call('/api/certificates?q=Bulk&status=expired',{headers:auth});out=await r.json();assert.equal(out.count,1);
+r=await call('/api/stats',{headers:auth});out=await r.json();assert.deepEqual(out.stats,{total:3,valid:2,revoked:0,expired:1,issuers:1,courses:2});
+r=await call(`/api/certificates/${issued.certificate.id}/revoke`,{method:'POST',headers:auth,body:JSON.stringify({reason:'Issued in error'})});assert.equal(r.status,200);
+r=await call('/api/verify?token='+encodeURIComponent(issued.token));out=await r.json();assert.equal(out.status,'revoked');
+r=await call('/api/audit?action=revoked',{headers:auth});out=await r.json();assert.equal(out.count,1);assert.equal(out.events[0].detail,'Issued in error');
+r=await call('/api/certificates/bulk',{method:'POST',headers:auth,body:JSON.stringify({certificates:[{name:'Good',course:'X',issuer:'Y'},{name:'',course:'X',issuer:'Y'}]})});assert.equal(r.status,400);assert.equal(certs.size,3);
+const limitedEnv={...env,RATE_LIMIT_PER_MINUTE:'1'};
+let lr=await worker.fetch(new Request('https://api.example/health',{headers:{'CF-Connecting-IP':'203.0.113.9'}}),limitedEnv);assert.equal(lr.status,200);
+lr=await worker.fetch(new Request('https://api.example/health',{headers:{'CF-Connecting-IP':'203.0.113.9'}}),limitedEnv);assert.equal(lr.status,429);assert.ok(lr.headers.get('retry-after'));
+console.log('All CertVerify backend tests passed.');

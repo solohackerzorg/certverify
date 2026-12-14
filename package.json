@@ -1,1 +1,12 @@
-{"name":"certverify","version":"0.1.0","description":"Certificate verification with signed tokens and QR codes.","scripts":{"test":"node tests/token.test.js","start":"python3 -m http.server 8000"},"license":"MIT"}
+{
+  "name": "certverify",
+  "version": "1.0.0",
+  "description": "Advanced certificate verification with signed tokens, QR codes, expiry, revocation, bulk issuing and audit logs.",
+  "scripts": {
+    "test": "node tests/token.test.js && node backend/test.mjs",
+    "test:token": "node tests/token.test.js",
+    "test:backend": "node backend/test.mjs",
+    "start": "python3 -m http.server 8000"
+  },
+  "license": "MIT"
+}
