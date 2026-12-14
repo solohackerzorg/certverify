@@ -1,0 +1,37 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CertVerify</title><meta name="description" content="Certificate verification with signed tokens and QR codes.">
+<link rel="stylesheet" href="styles.css"></head><body>
+<header><div class="wrap nav"><strong>Cert<span>Verify</span></strong><a href="https://github.com/solohackerzorg/certverify">GitHub</a></div></header>
+<main class="wrap">
+<section class="hero"><p class="eyebrow">SIGNED TOKENS · QR VERIFICATION</p><h1>Certificates that can be checked in seconds.</h1>
+<p>An institute issues a certificate and creates a signed token with a QR code. Anyone can scan or paste the token to confirm the name, course, issuer and date. If any detail is changed, the signature fails.</p></section>
+<div class="grid">
+<section class="panel"><h2>Issue certificate</h2>
+<label>Student name<input id="name" value="Ali Ahmed"></label>
+<label>Course or achievement<input id="course" value="Web Development"></label>
+<label>Issuer<input id="issuer" value="Example Institute"></label>
+<label>Grade or result<input id="grade" value="A"></label>
+<label>Issue date<input id="issued" type="date"></label>
+<label>Issuer secret key<input id="secret" type="password" value="demo-secret-change-me"></label>
+<p class="note">Demo only. In production, the secret key must stay on a server and never be placed in browser code.</p>
+<button id="issue" class="primary">Create signed token</button>
+<div id="issuedBox" hidden><h3>Verification token</h3><textarea id="tokenOut" rows="5" readonly></textarea>
+<div class="row"><button id="copyToken">Copy token</button><button id="downloadCert">Download certificate record</button></div>
+<div id="qr"></div><p class="note">Print this QR code on the certificate. Scanning it opens the verification page with the token filled in.</p></div>
+</section>
+<section class="panel"><h2>Verify certificate</h2>
+<label>Token<textarea id="tokenIn" rows="6" placeholder="Paste the verification token here"></textarea></label>
+<label>Issuer secret key<input id="verifySecret" type="password" value="demo-secret-change-me"></label>
+<button id="verify" class="primary">Verify</button>
+<div id="result" hidden></div>
+<h3>Try tampering</h3><p class="note">Create a token, change one letter inside it, then verify again. The signature check will fail.</p>
+</section></div>
+<section class="info"><h2>How it works</h2><div class="steps">
+<article><strong>1. Certificate data</strong><p>Name, course, issuer, date and grade are placed in a small payload.</p></article>
+<article><strong>2. Signed token</strong><p>The payload is signed with HMAC-SHA256 using the issuer secret key.</p></article>
+<article><strong>3. QR code</strong><p>The verification link and token are placed in a QR code for the printed certificate.</p></article>
+<article><strong>4. Verification</strong><p>The signature is checked again. Changed details or a wrong key produce a failed result.</p></article>
+</div></section>
+</main><footer><div class="wrap">CertVerify · Open source certificate verification</div></footer>
+<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+<script src="src/token.js"></script><script src="app.js"></script></body></html>
