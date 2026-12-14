@@ -1,0 +1,15 @@
+# Copy to wrangler.toml and fill in the D1 database id after creating it.
+# Secrets are NOT stored here. Set them with:
+#   wrangler secret put SIGNING_SECRET
+#   wrangler secret put ISSUER_API_KEY
+name = "certverify-api"
+main = "worker.js"
+compatibility_date = "2026-12-14"
+
+[vars]
+ALLOWED_ORIGIN = "https://solohackerzorg.github.io"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "certverify"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"

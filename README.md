@@ -49,6 +49,10 @@ node tests/token.test.js
 
 The browser demo lets the user type a secret key so the signing process can be understood and tested. In a production system, the secret key must stay on a server. Certificates should be signed through a protected backend API, and the public verification page should only check tokens.
 
+## Backend
+
+A production backend is included in `backend/`: a Cloudflare Worker API with a D1 database. Issuing requires the issuer key and signs on the server, public verification checks both signature and database record, and revoked certificates fail verification. See `backend/README.md` for deployment steps.
+
 ## Roadmap
 
 - Backend signing API with issuer accounts
