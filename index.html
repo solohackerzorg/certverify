@@ -1,68 +1,218 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CertVerify — Signed Certificate Verification</title><meta name="description" content="Issue, print, search and verify certificates with signed tokens, QR codes, expiry and revocation.">
-<link rel="stylesheet" href="styles.css"></head><body>
-<header><div class="wrap nav"><a class="brand" href="#">Cert<span>Verify</span></a><nav><a href="#issuePanel">Issue</a><a href="#verifyPanel">Verify</a><a href="#issuerPanel">Issuer</a><a href="https://github.com/solohackerzorg/certverify">GitHub</a></nav></div></header>
-<main class="wrap">
-<section class="hero"><div><p class="eyebrow">SIGNED TOKENS · QR · EXPIRY · REVOCATION</p><h1>Certificates that can be checked in seconds.</h1><p>Issue one certificate or a full class from CSV, print a polished certificate with its QR code, then let anyone verify the signed record by token or certificate ID. Changed details fail. Expired and revoked certificates fail too.</p><div class="heroActions"><a class="button primary" href="#issuePanel">Issue a certificate</a><a class="button" href="#verifyPanel">Verify one</a></div></div>
-<aside class="statusCard"><span class="pulse"></span><strong id="modeLabel">Demo mode</strong><p id="modeText">Signing happens in this browser for demonstration. Connect the backend API for production issuing.</p><dl><div><dt>Algorithm</dt><dd>HMAC-SHA256</dd></div><div><dt>Token</dt><dd>Signed payload</dd></div><div><dt>Checks</dt><dd>Signature · expiry · revocation</dd></div></dl></aside></section>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CertVerify — Signed Certificate Verification</title>
+<meta name="description" content="Issue, print, search and verify certificates with signed tokens, QR codes, expiry and revocation.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header>
+  <div class="wrap nav">
+    <a class="brand" href="#" data-tab-link="issue">Cert<span>Verify</span></a>
+    <div class="navRight">
+      <span class="modePill"><span class="pulse" aria-hidden="true"></span><span id="modeLabel">Demo mode</span></span>
+      <a class="ghLink" href="https://github.com/solohackerzorg/certverify">GitHub</a>
+    </div>
+  </div>
+</header>
 
-<section class="panel settings"><div><h2>Connection settings</h2><p class="note">Demo mode needs no server. API mode uses the CertVerify backend for issuing, lookup, search, stats, audit and revocation. The issuer key stays in this tab session only and is never saved to local storage.</p></div>
-<div class="formGrid"><label>Mode<select id="mode"><option value="demo">Demo mode</option><option value="api">Issuer API mode</option></select></label>
-<label>API base URL<input id="apiBase" placeholder="https://certverify.example.workers.dev"></label>
-<label>Issuer API key<input id="apiKey" type="password" autocomplete="off" placeholder="Only needed for issuer actions"></label>
-<div class="buttonCell"><button id="saveSettings" class="primary">Save settings</button><button id="testApi">Test API</button></div></div><p id="settingsMsg" class="message" role="status"></p></section>
+<main class="wrap" id="main">
+  <section class="hero">
+    <p class="eyebrow">Signed tokens · QR · Expiry · Revocation</p>
+    <h1>Certificates that can be checked in seconds.</h1>
+    <p class="lede">Issue one certificate or a full class from CSV, print it with its QR code, and let anyone verify the signed record by token or certificate ID. Changed, expired and revoked certificates fail.</p>
+    <p class="modeNote" id="modeText">Signing happens in this browser for demonstration. Connect the backend API for production issuing.</p>
+    <dl class="facts">
+      <div><dt>Algorithm</dt><dd>HMAC-SHA256</dd></div>
+      <div><dt>Token</dt><dd>Signed payload</dd></div>
+      <div><dt>Checks</dt><dd>Signature · expiry · revocation</dd></div>
+    </dl>
+  </section>
 
-<div class="grid">
-<section class="panel" id="issuePanel"><h2>Issue certificate</h2>
-<div class="formGrid two"><label>Student name<input id="name" value="Ali Ahmed"></label><label>Course or achievement<input id="course" value="Web Development"></label>
-<label>Issuer<input id="issuer" value="Example Institute"></label><label>Grade or result<input id="grade" value="A"></label>
-<label>Course code<input id="courseCode" placeholder="WEB-101"></label><label>Recipient email<input id="recipientEmail" type="email" placeholder="Optional, API mode"></label>
-<label>Issue date<input id="issued" type="date"></label><label>Expiry date<input id="expires" type="date"></label></div>
-<label id="secretWrap">Demo issuer secret key<input id="secret" type="password" value="demo-secret-change-me"></label>
-<p class="note">Production secret keys must stay on the server. Never put a real signing secret in browser code.</p>
-<button id="issue" class="primary wide">Create signed certificate</button><p id="issueMsg" class="message" role="status"></p>
-<div id="issuedBox" hidden><h3>Issued certificate</h3><div id="issuedSummary" class="summary"></div>
-<label>Verification token<textarea id="tokenOut" rows="5" readonly></textarea></label>
-<label>Share link<input id="shareLink" readonly></label>
-<div class="row"><button id="copyToken">Copy token</button><button id="copyLink">Copy link</button><button id="shareLinkBtn">Share</button><button id="downloadCert">Download record</button><button id="printCert" class="primary">Print certificate</button></div>
-<div id="qr" aria-label="Verification QR code"></div></div>
-<hr><h3>Bulk issue from CSV</h3><p class="note">Headers: name,course,issuer,grade,courseCode,recipientEmail,issued,expires. Up to 100 rows in API mode.</p>
-<label>CSV file<input id="csvFile" type="file" accept=".csv,text/csv"></label>
-<label>Or paste CSV<textarea id="csvText" rows="6">name,course,issuer,grade,courseCode,issued,expires
+  <div class="tabs" role="tablist" aria-label="CertVerify sections">
+    <button role="tab" id="tab-issue" aria-controls="issuePanel" aria-selected="true" data-tab="issue">Issue</button>
+    <button role="tab" id="tab-verify" aria-controls="verifyPanel" aria-selected="false" tabindex="-1" data-tab="verify">Verify</button>
+    <button role="tab" id="tab-issuer" aria-controls="issuerPanel" aria-selected="false" tabindex="-1" data-tab="issuer">Dashboard</button>
+    <button role="tab" id="tab-settings" aria-controls="settingsPanel" aria-selected="false" tabindex="-1" data-tab="settings">Settings</button>
+  </div>
+
+  <!-- ISSUE -->
+  <section class="panel" id="issuePanel" role="tabpanel" aria-labelledby="tab-issue">
+    <div class="panelHead">
+      <h2>Issue certificate</h2>
+      <p class="note">One certificate, signed and ready to print or share.</p>
+    </div>
+    <div class="formGrid two">
+      <label>Student name<input id="name" value="Ali Ahmed" autocomplete="name"></label>
+      <label>Course or achievement<input id="course" value="Web Development"></label>
+      <label>Issuer<input id="issuer" value="Example Institute" autocomplete="organization"></label>
+      <label>Grade or result<input id="grade" value="A"></label>
+      <label>Course code<input id="courseCode" placeholder="WEB-101"></label>
+      <label>Recipient email<input id="recipientEmail" type="email" placeholder="Optional, API mode" autocomplete="email"></label>
+      <label>Issue date<input id="issued" type="date"></label>
+      <label>Expiry date<input id="expires" type="date"></label>
+    </div>
+    <label id="secretWrap">Demo issuer secret key<input id="secret" type="password" value="demo-secret-change-me" autocomplete="off"></label>
+    <p class="note">Production secret keys must stay on the server. Never put a real signing secret in browser code.</p>
+    <button id="issue" class="primary wide">Create signed certificate</button>
+    <p id="issueMsg" class="message" role="status"></p>
+
+    <div id="issuedBox" hidden>
+      <h3>Issued certificate</h3>
+      <div id="issuedSummary" class="summary"></div>
+      <div class="issuedGrid">
+        <div>
+          <label>Verification token<textarea id="tokenOut" rows="5" readonly></textarea></label>
+          <label>Share link<input id="shareLink" readonly></label>
+          <div class="row">
+            <button id="copyToken">Copy token</button>
+            <button id="copyLink">Copy link</button>
+            <button id="shareLinkBtn">Share</button>
+            <button id="downloadCert">Download record</button>
+            <button id="printCert" class="primary">Print certificate</button>
+          </div>
+        </div>
+        <div class="qrBox"><div id="qr" aria-label="Verification QR code"></div><p class="note">Scan to verify</p></div>
+      </div>
+    </div>
+
+    <hr>
+    <h3>Bulk issue from CSV</h3>
+    <p class="note">Headers: name, course, issuer, grade, courseCode, recipientEmail, issued, expires. Up to 100 rows in API mode.</p>
+    <label>CSV file<input id="csvFile" type="file" accept=".csv,text/csv"></label>
+    <label>Or paste CSV<textarea id="csvText" rows="6">name,course,issuer,grade,courseCode,issued,expires
 Sara Khan,Web Development,Example Institute,A,WEB-101,2026-12-14,2027-12-14
 Usman Ali,Cyber Security,Example Institute,B,SEC-201,2026-12-14,</textarea></label>
-<div class="row"><button id="previewCsv">Preview CSV</button><button id="bulkIssue" class="primary">Issue all</button><button id="downloadBulk" disabled>Download results CSV</button></div>
-<div id="bulkBox" class="tableWrap"></div></section>
+    <div class="row">
+      <button id="previewCsv">Preview CSV</button>
+      <button id="bulkIssue" class="primary">Issue all</button>
+      <button id="downloadBulk" disabled>Download results CSV</button>
+    </div>
+    <div id="bulkBox" class="tableWrap" tabindex="0" aria-label="Bulk issuing results"></div>
+  </section>
 
-<section class="panel" id="verifyPanel"><h2>Verify certificate</h2>
-<label>Verification token<textarea id="tokenIn" rows="6" placeholder="Paste the verification token here"></textarea></label>
-<label id="verifySecretWrap">Demo issuer secret key<input id="verifySecret" type="password" value="demo-secret-change-me"></label>
-<button id="verify" class="primary wide">Verify token</button>
-<div class="divider"><span>or search by ID</span></div>
-<label>Certificate ID<input id="lookupId" placeholder="CV-..."></label><button id="lookup" class="wide">Search certificate ID</button>
-<p class="note">ID search uses the backend API. In demo mode it checks certificates issued and saved in this browser.</p>
-<div id="result" hidden></div>
-<h3>Verification history</h3><div id="history" class="history"></div><button id="clearHistory">Clear history</button>
-<h3>Try tampering</h3><p class="note">Create a token, change one letter inside it, then verify again. The signature check will fail.</p></section>
-</div>
+  <!-- VERIFY -->
+  <section class="panel" id="verifyPanel" role="tabpanel" aria-labelledby="tab-verify" hidden>
+    <div class="panelHead">
+      <h2>Verify certificate</h2>
+      <p class="note">Paste a token, or search by certificate ID.</p>
+    </div>
+    <label>Verification token<textarea id="tokenIn" rows="6" placeholder="Paste the verification token here"></textarea></label>
+    <label id="verifySecretWrap">Demo issuer secret key<input id="verifySecret" type="password" value="demo-secret-change-me" autocomplete="off"></label>
+    <button id="verify" class="primary wide">Verify token</button>
+    <div class="divider"><span>or search by ID</span></div>
+    <div class="inlineForm">
+      <label>Certificate ID<input id="lookupId" placeholder="CV-..."></label>
+      <button id="lookup">Search ID</button>
+    </div>
+    <p class="note">ID search uses the backend API. In demo mode it checks certificates issued and saved in this browser.</p>
+    <div id="result" hidden></div>
+    <hr>
+    <div class="sectionHead">
+      <h3>Verification history</h3>
+      <button id="clearHistory" class="ghost">Clear history</button>
+    </div>
+    <div id="history" class="history"></div>
+    <h3>Try tampering</h3>
+    <p class="note">Create a token, change one letter inside it, then verify again. The signature check will fail.</p>
+  </section>
 
-<section class="panel" id="issuerPanel"><div class="sectionHead"><div><h2>Issuer dashboard</h2><p class="note">Search records, view totals, inspect audit events and revoke certificates. Full dashboard data comes from API mode; demo mode shows this browser's issued records.</p></div><button id="refreshIssuer" class="primary">Refresh dashboard</button></div>
-<div id="stats" class="stats"></div>
-<div class="formGrid"><label>Search<input id="searchQ" placeholder="Name, course, issuer or ID"></label>
-<label>Status<select id="searchStatus"><option value="">All statuses</option><option value="valid">Valid</option><option value="expired">Expired</option><option value="revoked">Revoked</option></select></label>
-<div class="buttonCell"><button id="searchBtn">Search records</button></div></div>
-<div id="records" class="tableWrap"></div>
-<div class="grid inner"><div><h3>Revoke certificate</h3><label>Certificate ID<input id="revokeId" placeholder="CV-..."></label><label>Reason<input id="revokeReason" placeholder="Issued in error"></label><button id="revokeBtn" class="danger">Revoke certificate</button><p id="revokeMsg" class="message"></p></div>
-<div><h3>Audit log</h3><div id="audit" class="audit"></div></div></div></section>
+  <!-- DASHBOARD -->
+  <section class="panel" id="issuerPanel" role="tabpanel" aria-labelledby="tab-issuer" hidden>
+    <div class="sectionHead">
+      <div>
+        <h2>Issuer dashboard</h2>
+        <p class="note">Search records, view totals, inspect audit events and revoke certificates. Full data comes from API mode; demo mode shows this browser's issued records.</p>
+      </div>
+      <button id="refreshIssuer" class="primary">Refresh</button>
+    </div>
+    <div id="stats" class="stats"></div>
+    <div class="formGrid search">
+      <label>Search<input id="searchQ" placeholder="Name, course, issuer or ID" type="search"></label>
+      <label>Status
+        <select id="searchStatus">
+          <option value="">All statuses</option>
+          <option value="valid">Valid</option>
+          <option value="expired">Expired</option>
+          <option value="revoked">Revoked</option>
+        </select>
+      </label>
+      <div class="buttonCell"><button id="searchBtn">Search records</button></div>
+    </div>
+    <div id="records" class="tableWrap" tabindex="0" aria-label="Certificate records"></div>
+    <div class="grid inner">
+      <div>
+        <h3>Revoke certificate</h3>
+        <label>Certificate ID<input id="revokeId" placeholder="CV-..."></label>
+        <label>Reason<input id="revokeReason" placeholder="Issued in error"></label>
+        <button id="revokeBtn" class="danger">Revoke certificate</button>
+        <p id="revokeMsg" class="message" role="status"></p>
+      </div>
+      <div>
+        <h3>Audit log</h3>
+        <div id="audit" class="audit"></div>
+      </div>
+    </div>
+  </section>
 
-<section class="info"><h2>How it works</h2><div class="steps">
-<article><strong>1. Certificate data</strong><p>Name, course, issuer, dates, grade and course code are placed in a small payload.</p></article>
-<article><strong>2. Signed token</strong><p>The payload is signed with HMAC-SHA256. In production the signing secret stays on the backend.</p></article>
-<article><strong>3. QR and share link</strong><p>The verification link is printed as a QR code and can be copied or shared.</p></article>
-<article><strong>4. Full verification</strong><p>Signature, database record, expiry and revocation status are checked before trust is shown.</p></article>
-</div></section>
-</main><footer><div class="wrap">CertVerify · Open source certificate verification · Signed-token approach aligned with ASTRIV certificate verification</div></footer>
+  <!-- SETTINGS -->
+  <section class="panel" id="settingsPanel" role="tabpanel" aria-labelledby="tab-settings" hidden>
+    <div class="panelHead">
+      <h2>Connection settings</h2>
+      <p class="note">Demo mode needs no server. API mode uses the CertVerify backend for issuing, lookup, search, stats, audit and revocation. The issuer key stays in this tab session only and is never saved to local storage.</p>
+    </div>
+    <div class="formGrid two">
+      <label>Mode
+        <select id="mode">
+          <option value="demo">Demo mode</option>
+          <option value="api">Issuer API mode</option>
+        </select>
+      </label>
+      <label>API base URL<input id="apiBase" placeholder="https://certverify.example.workers.dev" inputmode="url"></label>
+      <label>Issuer API key<input id="apiKey" type="password" autocomplete="off" placeholder="Only needed for issuer actions"></label>
+      <div class="buttonCell">
+        <button id="saveSettings" class="primary">Save settings</button>
+        <button id="testApi">Test API</button>
+      </div>
+    </div>
+    <p id="settingsMsg" class="message" role="status"></p>
+  </section>
 
-<section id="printArea" aria-hidden="true"><div class="certificate"><p class="certEyebrow">CERTIFICATE OF ACHIEVEMENT</p><h2 id="printName"></h2><p>has successfully completed</p><h3 id="printCourse"></h3><p id="printMeta"></p><div class="certFoot"><div><span>Issuer</span><strong id="printIssuer"></strong></div><div id="printQr"></div><div><span>Certificate ID</span><strong id="printId"></strong></div></div><p class="verifyLine" id="printLink"></p></div></section>
+  <section class="info">
+    <h2>How it works</h2>
+    <div class="steps">
+      <article><span>1</span><div><strong>Certificate data</strong><p>Name, course, issuer, dates, grade and course code are placed in a small payload.</p></div></article>
+      <article><span>2</span><div><strong>Signed token</strong><p>The payload is signed with HMAC-SHA256. In production the signing secret stays on the backend.</p></div></article>
+      <article><span>3</span><div><strong>QR and share link</strong><p>The verification link is printed as a QR code and can be copied or shared.</p></div></article>
+      <article><span>4</span><div><strong>Full verification</strong><p>Signature, database record, expiry and revocation status are checked before trust is shown.</p></div></article>
+    </div>
+  </section>
+</main>
+
+<footer><div class="wrap">CertVerify · Open source certificate verification · Signed-token approach aligned with ASTRIV certificate verification</div></footer>
+
+<section id="printArea" aria-hidden="true">
+  <div class="certificate">
+    <p class="certEyebrow">CERTIFICATE OF ACHIEVEMENT</p>
+    <h2 id="printName"></h2>
+    <p>has successfully completed</p>
+    <h3 id="printCourse"></h3>
+    <p id="printMeta"></p>
+    <div class="certFoot">
+      <div><span>Issuer</span><strong id="printIssuer"></strong></div>
+      <div id="printQr"></div>
+      <div><span>Certificate ID</span><strong id="printId"></strong></div>
+    </div>
+    <p class="verifyLine" id="printLink"></p>
+  </div>
+</section>
+
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
-<script src="src/token.js"></script><script src="src/csv.js"></script><script src="app.js"></script></body></html>
+<script src="src/token.js"></script>
+<script src="src/csv.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

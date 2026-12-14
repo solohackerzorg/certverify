@@ -133,5 +133,32 @@ $('revokeBtn').onclick=async()=>{
   $('revokeMsg').textContent='Certificate revoked: '+id;refreshIssuer();
  }catch(e){$('revokeMsg').textContent=e.message;}
 };
+// Tabs: one clear section at a time, keyboard accessible, hash-friendly.
+const tabNames=['issue','verify','issuer','settings'];
+function showTab(name,focus=false){
+ if(!tabNames.includes(name))name='issue';
+ tabNames.forEach(n=>{
+  const tab=$('tab-'+n),panel=$(n==='issuer'?'issuerPanel':n==='settings'?'settingsPanel':n+'Panel');
+  tab.setAttribute('aria-selected',n===name?'true':'false');
+  tab.tabIndex=n===name?0:-1;
+  panel.hidden=n!==name;
+  if(focus&&n===name)tab.focus();
+ });
+ if(history.replaceState)history.replaceState(null,'','#'+name);
+}
+document.querySelectorAll('[data-tab]').forEach(tab=>{
+ tab.onclick=()=>showTab(tab.dataset.tab);
+ tab.onkeydown=e=>{
+  const i=tabNames.indexOf(tab.dataset.tab);let next=null;
+  if(e.key==='ArrowRight')next=tabNames[(i+1)%tabNames.length];
+  if(e.key==='ArrowLeft')next=tabNames[(i-1+tabNames.length)%tabNames.length];
+  if(e.key==='Home')next=tabNames[0];
+  if(e.key==='End')next=tabNames[tabNames.length-1];
+  if(next){e.preventDefault();showTab(next,true);}
+ };
+});
+document.querySelectorAll('[data-tab-link]').forEach(a=>a.onclick=e=>{e.preventDefault();showTab(a.dataset.tabLink);window.scrollTo({top:0,behavior:'smooth'});});
+const startTab=params.get('token')||params.get('id')?'verify':location.hash.replace('#','');
+showTab(tabNames.includes(startTab)?startTab:'issue');
 applySettings();renderHistory();refreshIssuer();
 if(params.get('token'))$('verify').click();
