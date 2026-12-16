@@ -1,7 +1,6 @@
 # CertVerify
 
-![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)
-![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)
+Version 1.0.0. Released under the MIT License.
 
 CertVerify is an open source system for issuing and verifying certificates with signed tokens and QR codes. A school, institute, workshop or online course enters the certificate details once. CertVerify creates a signed record and a verification link. Anyone can scan the QR code or open the link to check the certificate. If someone changes the name, course, grade or date after issuing, the signature check fails.
 
@@ -17,7 +16,7 @@ It is useful for schools, training institutes, workshops, online courses, commun
 
 ## Connection with ASTRIV certificate verification
 
-This project follows the same type of algorithm used in the certificate verification approach at astriv.co: certificate details are placed in a signed token, the token is shared through a verification link and QR code, and verification checks the signature again before trusting the details shown.
+This project follows the same type of algorithm used in the certificate verification approach used by ASTRIV: certificate details are placed in a signed token, the token is shared through a verification link and QR code, and verification checks the signature again before trusting the details shown.
 
 The purpose is the same. A certificate should not be trusted only because it looks official. Its details should be checked against a signature created by the issuer. If the name, course, grade or date is changed after issuing, verification should fail.
 
