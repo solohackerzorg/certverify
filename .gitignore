@@ -1,0 +1,9 @@
+node_modules/
+.DS_Store
+*.log
+coverage/
+.wrangler/
+backend/.wrangler/
+backend/wrangler.toml
+.dev.vars
+backend/.dev.vars
