@@ -1,4 +1,4 @@
-# CertVerify
+# CertVerify: Open Source Certificate Verification with Signed Tokens and QR Codes
 
 Version 1.1.0. Released under the MIT License.
 
@@ -375,6 +375,29 @@ Coverage includes token issuing and verification, tamper detection, wrong keys, 
 - Public verification pages with institute profiles.
 - Asymmetric signatures, so public verification does not need shared-secret key handling.
 - Offline verification guidance for printed certificates.
+
+
+## Frequently asked questions
+
+### How does CertVerify stop fake or edited certificates?
+
+Every certificate payload is signed with HMAC-SHA256 by the issuer. If the name, course, grade or date is changed after issuing, the signature check fails and verification shows the certificate as invalid.
+
+### How can someone verify a certificate?
+
+Scan the QR code, open the verification link, paste the signed token, or search by certificate ID. The result shows whether the certificate is valid, expired, revoked or invalid.
+
+### Is CertVerify free and open source?
+
+Yes. CertVerify is released under the MIT License. Schools, institutes, workshops and online courses can use, study and adapt it.
+
+### Can an issued certificate be revoked or expire?
+
+Yes. Certificates can carry an expiry date, and the issuer can revoke a certificate with a reason. Expired and revoked certificates fail verification even if the signature is correct.
+
+## Author and related projects
+
+CertVerify is built and maintained by [Muhammad Naseer](https://github.com/solohackerzorg), founder of [ASTRIV](https://solohackerzorg.github.io/astriv/), an education and technology ecosystem and agency in Islamabad, Pakistan. Related open source projects include [ScamCheck Pakistan](https://github.com/solohackerzorg/scamcheck-pakistan), which checks suspicious messages for scam patterns, and [NetDoctor](https://github.com/solohackerzorg/netdoctor), a domain health checker for DNS, SPF, DMARC, DKIM and TLS.
 
 ## Contributing
 

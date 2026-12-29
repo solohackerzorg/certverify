@@ -3,14 +3,84 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>CertVerify — Signed Certificate Verification</title>
-<meta name="description" content="Issue, print, search and verify certificates with signed tokens, QR codes, expiry and revocation.">
+<title>CertVerify — Signed Certificate Verification with QR Codes</title>
+<meta name="description" content="Free open source certificate verification system: issue certificates with HMAC-SHA256 signed tokens and QR codes, verify by link or ID, with expiry and revocation checks.">
 <meta name="theme-color" content="#0b3d5c">
-<meta property="og:title" content="CertVerify — Signed Certificate Verification">
-<meta property="og:description" content="Issue, print, search and verify certificates with signed tokens, QR codes, expiry and revocation.">
+<meta property="og:title" content="CertVerify — Signed Certificate Verification with QR Codes">
+<meta property="og:description" content="Free open source certificate verification system: issue certificates with HMAC-SHA256 signed tokens and QR codes, verify by link or ID, with expiry and revocation checks.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://solohackerzorg.github.io/certverify/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b3d5c'/%3E%3Cpath d='M18 33l10 10 18-20' stroke='%23fff' stroke-width='7' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="canonical" href="https://solohackerzorg.github.io/certverify/">
+<meta name="robots" content="index, follow">
+<meta name="author" content="Muhammad Naseer">
+<meta property="og:site_name" content="CertVerify">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="CertVerify — Signed Certificate Verification with QR Codes">
+<meta name="twitter:description" content="Free open source certificate verification system: issue certificates with HMAC-SHA256 signed tokens and QR codes, verify by link or ID, with expiry and revocation checks.">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "CertVerify",
+  "applicationCategory": "BusinessApplication",
+  "operatingSystem": "Web browser",
+  "url": "https://solohackerzorg.github.io/certverify/",
+  "description": "Free open source certificate verification system: issue certificates with HMAC-SHA256 signed tokens and QR codes, verify by link or ID, with expiry and revocation checks.",
+  "author": {
+    "@type": "Person",
+    "name": "Muhammad Naseer",
+    "url": "https://github.com/solohackerzorg"
+  },
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  },
+  "license": "https://github.com/solohackerzorg/certverify/blob/main/LICENSE",
+  "codeRepository": "https://github.com/solohackerzorg/certverify"
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "How does CertVerify stop fake or edited certificates?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Every certificate payload is signed with HMAC-SHA256 by the issuer. If the name, course, grade or date is changed after issuing, the signature check fails and verification shows the certificate as invalid."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How can someone verify a certificate?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Scan the QR code, open the verification link, paste the signed token, or search by certificate ID. The result shows whether the certificate is valid, expired, revoked or invalid."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is CertVerify free and open source?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. CertVerify is released under the MIT License. Schools, institutes, workshops and online courses can use, study and adapt it."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can an issued certificate be revoked or expire?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Certificates can carry an expiry date, and the issuer can revoke a certificate with a reason. Expired and revoked certificates fail verification even if the signature is correct."
+      }
+    }
+  ]
+}
+</script>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -207,9 +277,16 @@ Usman Ali,Cyber Security,Example Institute,B,SEC-201,2026-12-14,</textarea></lab
       <article><span>4</span><div><strong>Full verification</strong><p>Signature, database record, expiry and revocation status are checked before trust is shown.</p></div></article>
     </div>
   </section>
+  <section aria-labelledby="faq-h">
+    <div class="sectionHead"><h2 id="faq-h">Certificate verification questions</h2></div>
+    <article><h3>How does CertVerify stop fake or edited certificates?</h3><p>Every certificate payload is signed with HMAC-SHA256 by the issuer. If the name, course, grade or date is changed after issuing, the signature check fails and verification shows the certificate as invalid.</p></article>
+    <article><h3>How can someone verify a certificate?</h3><p>Scan the QR code, open the verification link, paste the signed token, or search by certificate ID. The result shows whether the certificate is valid, expired, revoked or invalid.</p></article>
+    <article><h3>Is CertVerify free and open source?</h3><p>Yes. CertVerify is released under the MIT License. Schools, institutes, workshops and online courses can use, study and adapt it.</p></article>
+    <article><h3>Can an issued certificate be revoked or expire?</h3><p>Yes. Certificates can carry an expiry date, and the issuer can revoke a certificate with a reason. Expired and revoked certificates fail verification even if the signature is correct.</p></article>
+  </section>
 </main>
 
-<footer><div class="wrap">CertVerify · Open source certificate verification · Signed-token approach aligned with ASTRIV certificate verification</div></footer>
+<footer><div class="wrap">CertVerify · Open source certificate verification by <a href="https://github.com/solohackerzorg">Muhammad Naseer</a> · <a href="https://github.com/solohackerzorg/certverify">Source code on GitHub</a> · Signed-token approach aligned with <a href="https://solohackerzorg.github.io/astriv/">ASTRIV</a> certificate verification</div></footer>
 
 <section id="printArea" aria-hidden="true">
   <div class="certificate">
