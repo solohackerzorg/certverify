@@ -66,10 +66,19 @@ const unknownBody=Buffer.from(JSON.stringify(unknownPayload)).toString('base64ur
 rr=await worker.fetch(new Request('https://api.example/api/verify?token='+encodeURIComponent(unknownBody+'.invalid')),rotatedEnv);
 rout=await rr.json();assert.equal(rout.status,'unknown_key');assert.match(rout.reason,/Unknown signing key ID "v9"/);
 // Legacy long-key token without kid verifies with SIGNING_SECRET as v1.
-const legacyPayload={v:2,id:bulk.certificates[0].certificate.id,name:'Bulk One',course:'Security',issuer:'Test Institute',issued:'2026-01-01'};
+const legacyPayload={v:2,id:bulk.certificates[0].certificate.id,name:'Bulk One',course:'Security',issuer:'Test Institute',issued:bulk.certificates[0].certificate.issued};
 const legacyBody=Buffer.from(JSON.stringify(legacyPayload)).toString('base64url');
 const {createHmac}=await import('node:crypto');
 const legacyToken=legacyBody+'.'+createHmac('sha256','test-signing-secret').update(legacyBody).digest('base64url');
 rr=await worker.fetch(new Request('https://api.example/api/verify?token='+encodeURIComponent(legacyToken)),rotatedEnv);
 rout=await rr.json();assert.equal(rout.valid,true);
 console.log('Key rotation and compact token tests passed.');
+
+// Cycle 2: future-issued certificate is not valid yet, lookup agrees.
+rr=await worker.fetch(new Request('https://api.example/api/certificates',{method:'POST',headers:auth,body:JSON.stringify({name:'Future',course:'X',issuer:'Y',issued:'2099-01-01'})}),rotatedEnv);
+assert.equal(rr.status,201);const futureCert=await rr.json();
+rr=await worker.fetch(new Request('https://api.example/api/verify?token='+encodeURIComponent(futureCert.token)),rotatedEnv);
+rout=await rr.json();assert.equal(rout.valid,false);assert.equal(rout.status,'not_yet_valid');
+rr=await worker.fetch(new Request('https://api.example/api/certificates/'+futureCert.certificate.id),rotatedEnv);
+rout=await rr.json();assert.equal(rout.valid,false);assert.equal(rout.status,'not_yet_valid');
+console.log('Cycle 2 backend regression tests passed.');

@@ -2,7 +2,7 @@
 // Secrets: ISSUER_API_KEY plus SIGNING_KEYS JSON (kid -> secret) and/or
 // legacy SIGNING_SECRET (treated as kid v1). ACTIVE_KID selects signing key.
 // Binding: DB. Optional vars: ALLOWED_ORIGIN, RATE_LIMIT_PER_MINUTE.
-const enc=new TextEncoder(), VERSION='1.0.0', buckets=new Map();
+const enc=new TextEncoder(), VERSION='1.1.0', buckets=new Map();
 const b64url=b=>{let s='';for(const x of new Uint8Array(b))s+=String.fromCharCode(x);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
 const decode=s=>{const b=s.replace(/-/g,'+').replace(/_/g,'/');const bin=atob(b+'='.repeat((4-b.length%4)%4));return new TextDecoder().decode(Uint8Array.from(bin,c=>c.charCodeAt(0)))};
 async function hmac(secret,msg){const k=await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);return b64url(await crypto.subtle.sign('HMAC',k,enc.encode(msg)))}
@@ -68,7 +68,7 @@ function normalizePayload(p){
  return{...p,kid:p.kid||'v1',grade:p.grade||'',courseCode:p.courseCode||'',expires:p.expires||''};
 }
 async function audit(env,action,certId,detail=''){try{await env.DB.prepare('INSERT INTO audit_logs (action, certificate_id, detail) VALUES (?, ?, ?)').bind(action,certId||null,String(detail).slice(0,500)).run()}catch{/* audit must not break core flow if migration pending */}}
-function publicCert(row,includeMetadata=false){if(!row)return null;let metadata={};try{metadata=JSON.parse(row.metadata||'{}')}catch{}const expired=!!row.expires&&row.expires<new Date().toISOString().slice(0,10);return{id:row.id,name:row.name,course:row.course,issuer:row.issuer,grade:row.grade||'',courseCode:row.course_code||'',issued:row.issued,expires:row.expires||'',status:expired&&row.status==='valid'?'expired':row.status,...(includeMetadata?{metadata}:{}),createdAt:row.created_at||null,revokedAt:row.revoked_at||null,revokedReason:row.revoked_reason||''}}
+function publicCert(row,includeMetadata=false){if(!row)return null;let metadata={};try{metadata=JSON.parse(row.metadata||'{}')}catch{}const today=new Date().toISOString().slice(0,10),expired=!!row.expires&&row.expires<today,notYet=row.issued>today;return{id:row.id,name:row.name,course:row.course,issuer:row.issuer,grade:row.grade||'',courseCode:row.course_code||'',issued:row.issued,expires:row.expires||'',status:row.status==='valid'&&notYet?'not_yet_valid':expired&&row.status==='valid'?'expired':row.status,...(includeMetadata?{metadata}:{}),createdAt:row.created_at||null,revokedAt:row.revoked_at||null,revokedReason:row.revoked_reason||''}}
 async function createOne(env,input){
  const keys=signingKeys(env),kid=activeKid(env,keys);
  const p={v:3,kid,id:'CV-'+crypto.randomUUID().replace(/-/g,'').slice(0,16).toUpperCase(),name:input.name,course:input.course,issuer:input.issuer,issued:input.issued,expires:input.expires,grade:input.grade,courseCode:input.courseCode};
@@ -101,8 +101,9 @@ async function verify(req,env,url,extra){
  if(!await same(parts[1],expected)){await audit(env,'verification_failed',payload.id,'signature');return json(env,200,{valid:false,status:'invalid',kid,reason:'Signature does not match. Details may have been changed.'},extra)}
  const row=await env.DB.prepare('SELECT * FROM certificates WHERE id = ?').bind(payload.id).first();
  if(!row){await audit(env,'verification_failed',payload.id,'not_found');return json(env,200,{valid:false,status:'not_found',reason:'Certificate ID is not in the issuer record.'},extra)}
+ if(payload.name!==row.name||payload.course!==row.course||payload.issuer!==row.issuer||payload.issued!==row.issued||(payload.expires||'')!==(row.expires||'')){await audit(env,'verification_failed',payload.id,'payload_mismatch');return json(env,200,{valid:false,status:'invalid',reason:'Token details do not match the issuer record.'},extra)}
  const cert=publicCert(row);
- if(cert.status!=='valid'){await audit(env,'verification_failed',payload.id,cert.status);return json(env,200,{valid:false,status:cert.status,reason:cert.status==='expired'?'This certificate has expired.':'This certificate has been revoked.',certificate:cert},extra)}
+ if(cert.status!=='valid'){await audit(env,'verification_failed',payload.id,cert.status);return json(env,200,{valid:false,status:cert.status,reason:cert.status==='expired'?'This certificate has expired.':cert.status==='not_yet_valid'?'This certificate is not valid yet. Its issue date is in the future.':'This certificate has been revoked.',certificate:cert},extra)}
  await audit(env,'verified',payload.id,'token');
  return json(env,200,{valid:true,status:'valid',certificate:cert},extra);
 }

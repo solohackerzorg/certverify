@@ -1,6 +1,6 @@
 # CertVerify
 
-Version 1.0.0. Released under the MIT License.
+Version 1.1.0. Released under the MIT License.
 
 CertVerify is an open source system for issuing and verifying certificates with signed tokens and QR codes. A school, institute, workshop or online course enters the certificate details once. CertVerify creates a signed record and a verification link. Anyone can scan the QR code or open the link to check the certificate. If someone changes the name, course, grade or date after issuing, the signature check fails.
 

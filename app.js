@@ -101,7 +101,7 @@ $('lookup').onclick=async()=>{
  const id=$('lookupId').value.trim();if(!id)return;
  try{
   if(settings().mode==='api'){const d=await api('/api/certificates/'+encodeURIComponent(id));showResult(d.valid,d.status,d.certificate,d.valid?'':'This certificate is '+d.status+'.');}
-  else{const row=store.get('certverify-records',[]).find(r=>r.id===id);if(!row)throw new Error('Certificate ID was not found in this browser demo records.');const expired=row.expires&&row.expires<new Date().toISOString().slice(0,10);const status=store.get('certverify-revoked',[]).includes(id)?'revoked':expired?'expired':'valid';showResult(status==='valid',status,row,status==='valid'?'':'This certificate is '+status+'.');}
+  else{const row=store.get('certverify-records',[]).find(r=>r.id===id);if(!row)throw new Error('Certificate ID was not found in this browser demo records.');const today=new Date().toISOString().slice(0,10),expired=row.expires&&row.expires<today;const status=store.get('certverify-revoked',[]).includes(id)?'revoked':row.issued>today?'not_yet_valid':expired?'expired':'valid';showResult(status==='valid',status,row,status==='valid'?'':'This certificate is '+status+'.');}
  }catch(e){showResult(false,'not_found',null,e.message);}
 };
 function renderStats(s){$('stats').innerHTML=[['total','Total'],['valid','Valid'],['expired','Expired'],['revoked','Revoked'],['issuers','Issuers'],['courses','Courses']].map(([k,label])=>`<div class="stat"><strong>${esc(s[k]??0)}</strong><span>${label}</span></div>`).join('');}
@@ -111,7 +111,7 @@ function renderRecords(rows){
 }
 function demoRows(){
  const revoked=store.get('certverify-revoked',[]),today=new Date().toISOString().slice(0,10);
- return store.get('certverify-records',[]).map(r=>({...r,status:revoked.includes(r.id)?'revoked':r.expires&&r.expires<today?'expired':'valid'}));
+ return store.get('certverify-records',[]).map(r=>({...r,status:revoked.includes(r.id)?'revoked':r.issued>today?'not_yet_valid':r.expires&&r.expires<today?'expired':'valid'}));
 }
 async function refreshIssuer(){
  try{

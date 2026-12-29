@@ -30,3 +30,13 @@ const {parseCSV,toCSV}=require('../src/csv');
  assert.match(toCSV(rows,['name','course']),/Ahmed, Ali/);
  console.log('All CertVerify token and CSV tests passed');
 })();
+// Cycle 2 regressions (appended checks run after the main suite above).
+(async()=>{
+ const future=await issueCertificate({name:'Future',course:'X',issuer:'Y',issued:'2099-01-01'},'s');
+ assert.equal((await verifyToken(future.token,'s',{today:'2026-12-29'})).status,'not_yet_valid');
+ assert.throws(()=>validateCertificate({name:'A'.repeat(121),course:'X',issuer:'Y'}),/120 characters/);
+ const bom=parseCSV('\ufeffName,Course,Issuer,Course Code\nAli,Web,Inst,WEB-101');
+ assert.equal(bom[0].name,'Ali');assert.equal(bom[0].courseCode,'WEB-101');
+ assert.match(toCSV([{name:'=cmd'}],['name']),/'=cmd/);
+ console.log('Cycle 2 CertVerify regression tests passed');
+})();

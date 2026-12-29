@@ -9,11 +9,12 @@ async function hmac(secret,message){
  const sig=await crypto.subtle.sign('HMAC',key,enc.encode(message));
  return btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 }
+function safeEqual(a,b){const x=String(a),y=String(b);let d=x.length^y.length;for(let i=0;i<Math.max(x.length,y.length);i++)d|=(x.charCodeAt(i)||0)^(y.charCodeAt(i)||0);return d===0;}
 function isDate(s){if(!/^\d{4}-\d{2}-\d{2}$/.test(s||''))return false;const d=new Date(s+'T00:00:00Z');return !isNaN(d)&&d.toISOString().slice(0,10)===s;}
 function validateCertificate(data){
  if(!data||typeof data!=='object')throw new Error('Certificate data is required.');
- const clean=(v,max)=>String(v??'').trim().slice(0,max);
- const out={name:clean(data.name,120),course:clean(data.course,160),issuer:clean(data.issuer,120),grade:clean(data.grade,40),courseCode:clean(data.courseCode,40),issued:clean(data.issued,10)||new Date().toISOString().slice(0,10),expires:clean(data.expires,10)};
+ const clean=(v,max,label)=>{const out=String(v??'').trim();if(out.length>max)throw new Error(label+' must be '+max+' characters or fewer.');return out;};
+ const out={name:clean(data.name,120,'Name'),course:clean(data.course,160,'Course'),issuer:clean(data.issuer,120,'Issuer'),grade:clean(data.grade,40,'Grade'),courseCode:clean(data.courseCode,40,'Course code'),issued:clean(data.issued,10,'Issue date')||new Date().toISOString().slice(0,10),expires:clean(data.expires,10,'Expiry date')};
  if(!out.name||!out.course||!out.issuer)throw new Error('Name, course and issuer are required.');
  if(!isDate(out.issued))throw new Error('Issue date must be a real date.');
  if(out.expires&&(!isDate(out.expires)||out.expires<out.issued))throw new Error('Expiry date must be on or after the issue date.');
@@ -46,7 +47,7 @@ function keyMap(secret,options={}){
 async function issueCertificate(data,secret,options={}){
  if(!secret)throw new Error('Issuer secret key is required in demo mode.');
  const clean=validateCertificate(data),kid=cleanKid(options.kid||data.kid||'v1');
- const payload={v:3,kid,id:data.id||('CV-'+Date.now().toString(36).toUpperCase()+'-'+Math.random().toString(36).slice(2,8).toUpperCase()),...clean};
+ const payload={v:3,kid,id:data.id||('CV-'+(typeof crypto!=='undefined'&&crypto.randomUUID?crypto.randomUUID().replace(/-/g,'').slice(0,16).toUpperCase():Date.now().toString(36).toUpperCase()+'-'+Math.random().toString(36).slice(2,10).toUpperCase())),...clean};
  const body=b64urlEncode(JSON.stringify(compactPayload(payload)));
  return{payload,token:body+'.'+await hmac(secret,body)};
 }
@@ -57,8 +58,10 @@ async function verifyToken(token,secret,options={}){
   const payload=normalizePayload(raw),kid=payload.kid||'v1',keys=keyMap(secret,options),key=keys[kid];
   if(!key)return{valid:false,status:'unknown_key',kid,reason:`Unknown signing key ID "${kid}". Add this legacy key or ask the issuer to verify the certificate.`,payload};
   const expected=await hmac(key,parts[0]);
-  if(expected!==parts[1])return{valid:false,status:'invalid',kid,reason:'Signature does not match. The certificate details may have been changed, or the wrong issuer key was used.',payload};
+  if(!safeEqual(expected,parts[1]))return{valid:false,status:'invalid',kid,reason:'Signature does not match. The certificate details may have been changed, or the wrong issuer key was used.',payload};
   const today=options.today||new Date().toISOString().slice(0,10);
+  if(!payload.id||!payload.name||!payload.course||!payload.issuer||!isDate(payload.issued)||(payload.expires&&!isDate(payload.expires)))return{valid:false,status:'invalid',kid,reason:'Token payload is incomplete or has invalid dates.',payload};
+  if(payload.issued>today)return{valid:false,status:'not_yet_valid',kid,reason:'This certificate is not valid yet. Its issue date is in the future.',payload};
   if(payload.expires&&payload.expires<today)return{valid:false,status:'expired',kid,reason:'This certificate has expired.',payload};
   if((options.revokedIds||[]).includes(payload.id))return{valid:false,status:'revoked',kid,reason:'This certificate has been revoked.',payload};
   return{valid:true,status:'valid',kid,payload};
@@ -72,4 +75,4 @@ function qrDensity(url){
  if(length<=240)return{level:'medium',length,warning:'This QR link is moderately dense. Print it larger and test scanning before issuing.'};
  return{level:'dense',length,warning:'This QR code is dense and may be hard to scan on older cameras or low-resolution prints. Use the short ID link, shorten course/name text, print at least 30 mm wide, and test scanning.'};
 }
-if(typeof module!=='undefined')module.exports={issueCertificate,verifyToken,validateCertificate,b64urlEncode,b64urlDecode,compactPayload,normalizePayload,cleanKid,shortVerificationUrl,tokenVerificationUrl,qrDensity};
+if(typeof module!=='undefined')module.exports={issueCertificate,verifyToken,validateCertificate,safeEqual,b64urlEncode,b64urlDecode,compactPayload,normalizePayload,cleanKid,shortVerificationUrl,tokenVerificationUrl,qrDensity};
