@@ -13,7 +13,7 @@ function safeEqual(a,b){const x=String(a),y=String(b);let d=x.length^y.length;fo
 function isDate(s){if(!/^\d{4}-\d{2}-\d{2}$/.test(s||''))return false;const d=new Date(s+'T00:00:00Z');return !isNaN(d)&&d.toISOString().slice(0,10)===s;}
 function validateCertificate(data){
  if(!data||typeof data!=='object')throw new Error('Certificate data is required.');
- const clean=(v,max,label)=>{const out=String(v??'').trim();if(out.length>max)throw new Error(label+' must be '+max+' characters or fewer.');return out;};
+ const clean=(v,max,label)=>{if(v!==undefined&&v!==null&&typeof v!=='string')throw new Error(label+' must be text.');const out=String(v??'').trim();if(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(out))throw new Error(label+' must not contain control or text-direction override characters.');if(out.length>max)throw new Error(label+' must be '+max+' characters or fewer.');return out;};
  const out={name:clean(data.name,120,'Name'),course:clean(data.course,160,'Course'),issuer:clean(data.issuer,120,'Issuer'),grade:clean(data.grade,40,'Grade'),courseCode:clean(data.courseCode,40,'Course code'),issued:clean(data.issued,10,'Issue date')||new Date().toISOString().slice(0,10),expires:clean(data.expires,10,'Expiry date')};
  if(!out.name||!out.course||!out.issuer)throw new Error('Name, course and issuer are required.');
  if(!isDate(out.issued))throw new Error('Issue date must be a real date.');
@@ -47,6 +47,7 @@ function keyMap(secret,options={}){
 async function issueCertificate(data,secret,options={}){
  if(!secret)throw new Error('Issuer secret key is required in demo mode.');
  const clean=validateCertificate(data),kid=cleanKid(options.kid||data.kid||'v1');
+ if(data.id!==undefined&&data.id!==''&&!/^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/.test(String(data.id)))throw new Error('Certificate ID must be 1-64 letters, numbers or hyphens, starting with a letter or number.');
  const payload={v:3,kid,id:data.id||('CV-'+(typeof crypto!=='undefined'&&crypto.randomUUID?crypto.randomUUID().replace(/-/g,'').slice(0,16).toUpperCase():Date.now().toString(36).toUpperCase()+'-'+Math.random().toString(36).slice(2,10).toUpperCase())),...clean};
  const body=b64urlEncode(JSON.stringify(compactPayload(payload)));
  return{payload,token:body+'.'+await hmac(secret,body)};
@@ -60,7 +61,7 @@ async function verifyToken(token,secret,options={}){
   const expected=await hmac(key,parts[0]);
   if(!safeEqual(expected,parts[1]))return{valid:false,status:'invalid',kid,reason:'Signature does not match. The certificate details may have been changed, or the wrong issuer key was used.',payload};
   const today=options.today||new Date().toISOString().slice(0,10);
-  if(!payload.id||!payload.name||!payload.course||!payload.issuer||!isDate(payload.issued)||(payload.expires&&!isDate(payload.expires)))return{valid:false,status:'invalid',kid,reason:'Token payload is incomplete or has invalid dates.',payload};
+  if(!payload.id||!payload.name||!payload.course||!payload.issuer||['id','name','course','issuer','grade','courseCode'].some(k=>typeof payload[k]!=='string')||!isDate(payload.issued)||(payload.expires&&!isDate(payload.expires)))return{valid:false,status:'invalid',kid,reason:'Token payload is incomplete or has invalid dates.',payload};
   if(payload.issued>today)return{valid:false,status:'not_yet_valid',kid,reason:'This certificate is not valid yet. Its issue date is in the future.',payload};
   if(payload.expires&&payload.expires<today)return{valid:false,status:'expired',kid,reason:'This certificate has expired.',payload};
   if((options.revokedIds||[]).includes(payload.id))return{valid:false,status:'revoked',kid,reason:'This certificate has been revoked.',payload};

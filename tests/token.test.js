@@ -40,3 +40,22 @@ const {parseCSV,toCSV}=require('../src/csv');
  assert.match(toCSV([{name:'=cmd'}],['name']),/'=cmd/);
  console.log('Cycle 2 CertVerify regression tests passed');
 })();
+// Cycle 6 regressions: camelCase CSV headers, literal quotes, formula
+// injection variants, control/bidi characters, field types, custom IDs.
+(async()=>{
+ const camel=parseCSV('name,course,issuer,courseCode,recipientEmail\nAli,Web,Inst,WEB-101,ali@example.com');
+ assert.equal(camel[0].courseCode,'WEB-101');assert.equal(camel[0].recipientEmail,'ali@example.com');
+ const spaced=parseCSV('Student Name,Course,Issuer,Expiry Date\nSara,Sec,Inst,2028-01-01');
+ assert.equal(spaced[0].name,'Sara');assert.equal(spaced[0].expires,'2028-01-01');
+ const quoted=parseCSV('name,course,issuer\nAli "Pro Ahmed,Web,Inst\nSara,Sec,Inst');
+ assert.equal(quoted.length,2);assert.equal(quoted[0].course,'Web');assert.equal(quoted[1].name,'Sara');
+ assert.match(toCSV([{name:' =cmd'}],['name']),/' =cmd/);
+ assert.match(toCSV([{name:'|cmd'}],['name']),/'\|cmd/);
+ assert.throws(()=>validateCertificate({name:'Ali\nID: FAKE',course:'X',issuer:'Y'}),/control/);
+ assert.throws(()=>validateCertificate({name:'Ali\u202Eevil',course:'X',issuer:'Y'}),/control/);
+ assert.throws(()=>validateCertificate({name:{},course:'X',issuer:'Y'}),/must be text/);
+ await assert.rejects(()=>issueCertificate({name:'A',course:'X',issuer:'Y',id:'../../etc'},'s'),/Certificate ID/);
+ const custom=await issueCertificate({name:'A',course:'X',issuer:'Y',id:'CV-CUSTOM-1'},'s');
+ assert.equal(custom.payload.id,'CV-CUSTOM-1');
+ console.log('Cycle 6 CertVerify regression tests passed');
+})();

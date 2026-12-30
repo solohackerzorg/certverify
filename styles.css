@@ -125,6 +125,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
   font-weight:800;letter-spacing:.06em;text-transform:uppercase;vertical-align:middle}
 .badge.valid{background:#d3ecdd;color:var(--green)}
 .badge.expired,.badge.revoked,.badge.invalid,.badge.not_found{background:#f6d8d4;color:var(--red)}
+.badge.not_yet_valid,.badge.unknown_key{background:#f3e5bd;color:#7a5b00}
 .history,.audit{display:grid;gap:8px;margin-bottom:8px}
 .history>div,.audit>div{background:var(--surface-2);border:1px solid var(--line);
   border-radius:var(--radius-s);padding:12px 14px;overflow-wrap:anywhere}

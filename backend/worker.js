@@ -2,7 +2,7 @@
 // Secrets: ISSUER_API_KEY plus SIGNING_KEYS JSON (kid -> secret) and/or
 // legacy SIGNING_SECRET (treated as kid v1). ACTIVE_KID selects signing key.
 // Binding: DB. Optional vars: ALLOWED_ORIGIN, RATE_LIMIT_PER_MINUTE.
-const enc=new TextEncoder(), VERSION='1.1.0', buckets=new Map();
+const enc=new TextEncoder(), VERSION='1.2.0', buckets=new Map();
 const b64url=b=>{let s='';for(const x of new Uint8Array(b))s+=String.fromCharCode(x);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
 const decode=s=>{const b=s.replace(/-/g,'+').replace(/_/g,'/');const bin=atob(b+'='.repeat((4-b.length%4)%4));return new TextDecoder().decode(Uint8Array.from(bin,c=>c.charCodeAt(0)))};
 async function hmac(secret,msg){const k=await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);return b64url(await crypto.subtle.sign('HMAC',k,enc.encode(msg)))}
@@ -20,14 +20,15 @@ function rate(req,env,scope){
 }
 async function body(req,env,extra){
  const len=Number(req.headers.get('Content-Length')||0);if(len>262144)throw json(env,413,{error:'Request body is too large.'},extra);
- try{return await req.json()}catch{throw json(env,400,{error:'Send valid JSON.'},extra)}
+ const text=await req.text();if(text.length>262144)throw json(env,413,{error:'Request body is too large.'},extra);
+ try{return JSON.parse(text)}catch{throw json(env,400,{error:'Send valid JSON.'},extra)}
 }
 const isDate=s=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(s||''))return false;const d=new Date(s+'T00:00:00Z');return !isNaN(d)&&d.toISOString().slice(0,10)===s};
 function validate(data){
  if(!data||typeof data!=='object'||Array.isArray(data))return{error:'Certificate data must be an object.'};
  const fields={name:120,course:160,issuer:120,grade:40,courseCode:40,recipientEmail:160};
  const out={};
- for(const[k,max]of Object.entries(fields)){const v=data[k]??'';if(typeof v!=='string')return{error:`${k} must be text.`};out[k]=v.trim();if(out[k].length>max)return{error:`${k} is too long.`}}
+ for(const[k,max]of Object.entries(fields)){const v=data[k]??'';if(typeof v!=='string')return{error:`${k} must be text.`};out[k]=v.trim();if(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(out[k]))return{error:`${k} must not contain control or text-direction override characters.`};if(out[k].length>max)return{error:`${k} is too long.`}}
  if(!out.name||!out.course||!out.issuer)return{error:'name, course and issuer are required.'};
  if(out.recipientEmail&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(out.recipientEmail))return{error:'recipientEmail is not valid.'};
  out.issued=typeof data.issued==='string'&&data.issued?data.issued:new Date().toISOString().slice(0,10);
@@ -101,27 +102,28 @@ async function verify(req,env,url,extra){
  if(!await same(parts[1],expected)){await audit(env,'verification_failed',payload.id,'signature');return json(env,200,{valid:false,status:'invalid',kid,reason:'Signature does not match. Details may have been changed.'},extra)}
  const row=await env.DB.prepare('SELECT * FROM certificates WHERE id = ?').bind(payload.id).first();
  if(!row){await audit(env,'verification_failed',payload.id,'not_found');return json(env,200,{valid:false,status:'not_found',reason:'Certificate ID is not in the issuer record.'},extra)}
- if(payload.name!==row.name||payload.course!==row.course||payload.issuer!==row.issuer||payload.issued!==row.issued||(payload.expires||'')!==(row.expires||'')){await audit(env,'verification_failed',payload.id,'payload_mismatch');return json(env,200,{valid:false,status:'invalid',reason:'Token details do not match the issuer record.'},extra)}
+ if(payload.name!==row.name||payload.course!==row.course||payload.issuer!==row.issuer||payload.issued!==row.issued||(payload.expires||'')!==(row.expires||'')||(payload.grade||'')!==(row.grade||'')||(payload.courseCode||'')!==(row.course_code||'')){await audit(env,'verification_failed',payload.id,'payload_mismatch');return json(env,200,{valid:false,status:'invalid',reason:'Token details do not match the issuer record.'},extra)}
  const cert=publicCert(row);
  if(cert.status!=='valid'){await audit(env,'verification_failed',payload.id,cert.status);return json(env,200,{valid:false,status:cert.status,reason:cert.status==='expired'?'This certificate has expired.':cert.status==='not_yet_valid'?'This certificate is not valid yet. Its issue date is in the future.':'This certificate has been revoked.',certificate:cert},extra)}
  await audit(env,'verified',payload.id,'token');
  return json(env,200,{valid:true,status:'valid',certificate:cert},extra);
 }
 async function lookup(env,id,extra){
- const row=await env.DB.prepare('SELECT * FROM certificates WHERE id = ?').bind(id).first();
+ const row=await env.DB.prepare('SELECT * FROM certificates WHERE UPPER(id) = UPPER(?)').bind(String(id).trim()).first();
  if(!row)return json(env,404,{found:false,error:'Certificate not found.'},extra);
  const cert=publicCert(row);return json(env,200,{found:true,valid:cert.status==='valid',status:cert.status,certificate:cert},extra);
 }
 function page(url){const limit=Math.max(1,Math.min(100,Number(url.searchParams.get('limit'))||25)),offset=Math.max(0,Number(url.searchParams.get('offset'))||0);return{limit,offset}}
 async function list(env,url,extra){
  const{limit,offset}=page(url),q=(url.searchParams.get('q')||'').trim().slice(0,120),status=url.searchParams.get('status')||'',issuerName=(url.searchParams.get('issuer')||'').trim().slice(0,120);
- if(status&&!['valid','revoked','expired'].includes(status))return json(env,400,{error:'status must be valid, revoked or expired.'},extra);
+ if(status&&!['valid','revoked','expired','not_yet_valid'].includes(status))return json(env,400,{error:'status must be valid, revoked, expired or not_yet_valid.'},extra);
  const where=[],args=[];
- if(q){where.push('(id LIKE ? OR name LIKE ? OR course LIKE ? OR issuer LIKE ?)');args.push(...Array(4).fill(`%${q}%`))}
+ if(q){where.push("(id LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\' OR course LIKE ? ESCAPE '\\' OR issuer LIKE ? ESCAPE '\\')");args.push(...Array(4).fill(`%${q.replace(/[\\%_]/g,'\\$&')}%`))}
  if(issuerName){where.push('issuer = ?');args.push(issuerName)}
  if(status==='revoked'){where.push("status = 'revoked'")}
  if(status==='expired'){where.push("status = 'valid' AND expires IS NOT NULL AND expires < date('now')")}
- if(status==='valid'){where.push("status = 'valid' AND (expires IS NULL OR expires >= date('now'))")}
+ if(status==='valid'){where.push("status = 'valid' AND issued <= date('now') AND (expires IS NULL OR expires >= date('now'))")}
+ if(status==='not_yet_valid'){where.push("status = 'valid' AND issued > date('now')")}
  const sql=`SELECT * FROM certificates ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`;
  const result=await env.DB.prepare(sql).bind(...args,limit,offset).all();
  const rows=result.results||result||[];
@@ -129,11 +131,12 @@ async function list(env,url,extra){
 }
 async function stats(env,extra){
  const row=await env.DB.prepare(`SELECT COUNT(*) AS total,
- SUM(CASE WHEN status='valid' AND (expires IS NULL OR expires >= date('now')) THEN 1 ELSE 0 END) AS valid,
+ SUM(CASE WHEN status='valid' AND issued <= date('now') AND (expires IS NULL OR expires >= date('now')) THEN 1 ELSE 0 END) AS valid,
+ SUM(CASE WHEN status='valid' AND issued > date('now') THEN 1 ELSE 0 END) AS not_yet_valid,
  SUM(CASE WHEN status='revoked' THEN 1 ELSE 0 END) AS revoked,
  SUM(CASE WHEN status='valid' AND expires IS NOT NULL AND expires < date('now') THEN 1 ELSE 0 END) AS expired,
  COUNT(DISTINCT issuer) AS issuers, COUNT(DISTINCT course) AS courses FROM certificates`).first();
- return json(env,200,{stats:{total:Number(row?.total||0),valid:Number(row?.valid||0),revoked:Number(row?.revoked||0),expired:Number(row?.expired||0),issuers:Number(row?.issuers||0),courses:Number(row?.courses||0)}},extra);
+ return json(env,200,{stats:{total:Number(row?.total||0),valid:Number(row?.valid||0),notYetValid:Number(row?.not_yet_valid||0),revoked:Number(row?.revoked||0),expired:Number(row?.expired||0),issuers:Number(row?.issuers||0),courses:Number(row?.courses||0)}},extra);
 }
 async function auditList(env,url,extra){
  const{limit,offset}=page(url),cert=url.searchParams.get('certificateId')||'',action=url.searchParams.get('action')||'';
@@ -143,11 +146,14 @@ async function auditList(env,url,extra){
 }
 async function revoke(req,env,id,extra){
  let reason='';try{reason=String((await req.json()).reason||'').trim().slice(0,300)}catch{}
- const result=await env.DB.prepare("UPDATE certificates SET status='revoked', revoked_at=datetime('now'), revoked_reason=? WHERE id=? AND status='valid'").bind(reason,id).run();
+ const existing=await env.DB.prepare('SELECT id, status FROM certificates WHERE UPPER(id) = UPPER(?)').bind(String(id).trim()).first();
+ if(!existing)return json(env,404,{error:'Certificate not found.'},extra);
+ if(existing.status!=='valid')return json(env,409,{error:'Certificate is already revoked.',id:existing.id,status:existing.status},extra);
+ const result=await env.DB.prepare("UPDATE certificates SET status='revoked', revoked_at=datetime('now'), revoked_reason=? WHERE id=? AND status='valid'").bind(reason,existing.id).run();
  const changed=result.meta?.changes??1;
- if(!changed){const row=await env.DB.prepare('SELECT status FROM certificates WHERE id = ?').bind(id).first();return row?json(env,409,{error:'Certificate is already revoked.',id,status:row.status},extra):json(env,404,{error:'Certificate not found.'},extra)}
- await audit(env,'revoked',id,reason);
- return json(env,200,{id,status:'revoked',reason},extra);
+ if(!changed)return json(env,409,{error:'Certificate is already revoked.',id:existing.id,status:'revoked'},extra);
+ await audit(env,'revoked',existing.id,reason);
+ return json(env,200,{id:existing.id,status:'revoked',reason},extra);
 }
 export default{async fetch(req,env){
  const url=new URL(req.url),requestId=crypto.randomUUID();
@@ -158,19 +164,19 @@ export default{async fetch(req,env){
  let keys;try{keys=signingKeys(env)}catch(e){return json(env,500,{error:e.message},extra)}
   if(!Object.keys(keys).length||!env.ISSUER_API_KEY||!env.DB)return json(env,500,{error:'Backend is not configured yet.'},extra);
  try{
-  if(url.pathname==='/health'&&req.method==='GET')return json(env,200,{ok:true,service:'certverify',version:VERSION,features:['expiry','lookup','search','stats','bulk','audit','revocation','key-rotation','short-qr'],activeKid:env.ACTIVE_KID||'v1',keyIds:Object.keys(keys).sort()},extra);
-  if(url.pathname==='/api/verify'&&['GET','POST'].includes(req.method))return verify(req,env,url,extra);
+  if(url.pathname==='/health'&&req.method==='GET')return json(env,200,{ok:true,service:'certverify',version:VERSION,features:['expiry','lookup','search','stats','bulk','audit','revocation','key-rotation','short-qr','not-yet-valid','case-insensitive-id'],activeKid:env.ACTIVE_KID||'v1',keyIds:Object.keys(keys).sort()},extra);
+  if(url.pathname==='/api/verify'&&['GET','POST'].includes(req.method))return await verify(req,env,url,extra);
   const byId=url.pathname.match(/^\/api\/certificates\/([^/]+)$/);
-  if(byId&&req.method==='GET')return lookup(env,decodeURIComponent(byId[1]),extra);
+  if(byId&&req.method==='GET')return await lookup(env,decodeURIComponent(byId[1]),extra);
   const isIssuerRoute=url.pathname.startsWith('/api/');
   if(isIssuerRoute&&!await issuer(req,env))return json(env,401,{error:'Issuer authorisation required.'},extra);
-  if(url.pathname==='/api/certificates'&&req.method==='POST')return issue(req,env,extra);
-  if(url.pathname==='/api/certificates/bulk'&&req.method==='POST')return bulk(req,env,extra);
-  if(url.pathname==='/api/certificates'&&req.method==='GET')return list(env,url,extra);
-  if(url.pathname==='/api/stats'&&req.method==='GET')return stats(env,extra);
-  if(url.pathname==='/api/audit'&&req.method==='GET')return auditList(env,url,extra);
+  if(url.pathname==='/api/certificates'&&req.method==='POST')return await issue(req,env,extra);
+  if(url.pathname==='/api/certificates/bulk'&&req.method==='POST')return await bulk(req,env,extra);
+  if(url.pathname==='/api/certificates'&&req.method==='GET')return await list(env,url,extra);
+  if(url.pathname==='/api/stats'&&req.method==='GET')return await stats(env,extra);
+  if(url.pathname==='/api/audit'&&req.method==='GET')return await auditList(env,url,extra);
   const m=url.pathname.match(/^\/api\/certificates\/([^/]+)\/revoke$/);
-  if(m&&req.method==='POST')return revoke(req,env,decodeURIComponent(m[1]),extra);
+  if(m&&req.method==='POST')return await revoke(req,env,decodeURIComponent(m[1]),extra);
   return json(env,404,{error:'Not found.'},extra);
  }catch(e){if(e instanceof Response)return e;console.error(e);return json(env,500,{error:'Internal server error.'},extra)}
 }};

@@ -1,6 +1,6 @@
 {
   "name": "certverify",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Advanced certificate verification with signed tokens, QR codes, expiry, revocation, bulk issuing and audit logs.",
   "scripts": {
     "test": "node tests/token.test.js && node backend/test.mjs",

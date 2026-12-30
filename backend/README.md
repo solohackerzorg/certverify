@@ -7,22 +7,22 @@ Cloudflare Worker API with a D1 database. Signing happens on the server, so the 
 Public:
 
 - `GET /health` service status, version and feature list
-- `GET /api/verify?token=...` verify a signed token
+- `GET /api/verify` with `token` query parameter: verify a signed token
 - `POST /api/verify` with JSON `{ "token": "..." }`
-- `GET /api/certificates/:id` public lookup by certificate ID, without exposing the token
+- `GET /api/certificates/:id` public lookup by certificate ID (case-insensitive), without exposing the token
 
 Issuer only, with `Authorization: Bearer <ISSUER_API_KEY>`:
 
 - `POST /api/certificates` issue one certificate
 - `POST /api/certificates/bulk` issue 1 to 100 certificates; invalid rows stop the whole batch before issuing
 - `GET /api/certificates?q=&status=&issuer=&limit=&offset=` search and list records
-- `GET /api/stats` totals for valid, expired, revoked, issuers and courses
+- `GET /api/stats` totals for valid, not-yet-valid, expired, revoked, issuers and courses
 - `GET /api/audit?certificateId=&action=&limit=&offset=` audit events
 - `POST /api/certificates/:id/revoke` revoke with optional JSON reason
 
 Certificate fields: `name`, `course`, `issuer`, `grade`, `courseCode`, `recipientEmail`, `issued`, `expires`, and `metadata` object. Dates must be real `YYYY-MM-DD` dates and expiry cannot be before issue.
 
-Verification checks the signature, the database record, revocation and expiry. A mathematically correct signature is not enough for a revoked or expired certificate.
+Verification checks the signature, the database record (including grade and course code), revocation, expiry and future issue dates. A mathematically correct signature is not enough for a revoked or expired certificate.
 
 ## Rate limiting
 

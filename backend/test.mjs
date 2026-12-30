@@ -3,12 +3,14 @@ import worker from './worker.js';
 const certs=new Map(), audits=[];
 function matches(row,sql,args){
  let i=0;
- if(sql.includes('(id LIKE')){const q=args[i].slice(1,-1).toLowerCase();i+=4;if(![row.id,row.name,row.course,row.issuer].some(x=>x.toLowerCase().includes(q)))return false}
+ if(sql.includes('(id LIKE')){const q=args[i].slice(1,-1).replace(/\\(.)/g,'$1').toLowerCase();i+=4;if(![row.id,row.name,row.course,row.issuer].some(x=>x.toLowerCase().includes(q)))return false}
  if(sql.includes('issuer = ?')){if(row.issuer!==args[i++])return false}
  if(sql.includes("status = 'revoked'")&&row.status!=='revoked')return false;
  const today=new Date().toISOString().slice(0,10);
  if(sql.includes("expires < date('now')")&&!(row.status==='valid'&&row.expires&&row.expires<today))return false;
  if(sql.includes("expires >= date('now')")&&!(row.status==='valid'&&(!row.expires||row.expires>=today)))return false;
+ if(sql.includes("issued <= date('now')")&&!(row.issued<=today))return false;
+ if(sql.includes("issued > date('now')")&&!(row.issued>today))return false;
  return true;
 }
 const DB={prepare(sql){const make=(args)=>({
@@ -19,8 +21,8 @@ const DB={prepare(sql){const make=(args)=>({
   throw new Error('Unexpected run SQL '+sql);
  },
  async first(){
-  if(sql.includes('COUNT(*)')){const rows=[...certs.values()],today=new Date().toISOString().slice(0,10);return{total:rows.length,valid:rows.filter(r=>r.status==='valid'&&(!r.expires||r.expires>=today)).length,revoked:rows.filter(r=>r.status==='revoked').length,expired:rows.filter(r=>r.status==='valid'&&r.expires&&r.expires<today).length,issuers:new Set(rows.map(r=>r.issuer)).size,courses:new Set(rows.map(r=>r.course)).size}}
-  return certs.get(args[0])||null;
+  if(sql.includes('COUNT(*)')){const rows=[...certs.values()],today=new Date().toISOString().slice(0,10);return{total:rows.length,valid:rows.filter(r=>r.status==='valid'&&r.issued<=today&&(!r.expires||r.expires>=today)).length,not_yet_valid:rows.filter(r=>r.status==='valid'&&r.issued>today).length,revoked:rows.filter(r=>r.status==='revoked').length,expired:rows.filter(r=>r.status==='valid'&&r.expires&&r.expires<today).length,issuers:new Set(rows.map(r=>r.issuer)).size,courses:new Set(rows.map(r=>r.course)).size}}
+  if(sql.includes('UPPER(id)'))return[...certs.values()].find(r=>r.id.toUpperCase()===String(args[0]).trim().toUpperCase())||null;return certs.get(args[0])||null;
  },
  async all(){
   if(sql.includes('FROM audit_logs')){let rows=[...audits].reverse(),i=0;if(sql.includes('certificate_id = ?')){const v=args[i++];rows=rows.filter(r=>r.certificate_id===v)}if(sql.includes('action = ?')){const v=args[i++];rows=rows.filter(r=>r.action===v)}return{results:rows.slice(args[i+1],args[i+1]+args[i])}}
@@ -43,7 +45,7 @@ r=await call('/api/certificates/bulk',{method:'POST',headers:auth,body:JSON.stri
 assert.equal(r.status,201);const bulk=await r.json();assert.equal(bulk.count,2);
 r=await call('/api/verify?token='+encodeURIComponent(bulk.certificates[1].token));out=await r.json();assert.equal(out.status,'expired');
 r=await call('/api/certificates?q=Bulk&status=expired',{headers:auth});out=await r.json();assert.equal(out.count,1);
-r=await call('/api/stats',{headers:auth});out=await r.json();assert.deepEqual(out.stats,{total:3,valid:2,revoked:0,expired:1,issuers:1,courses:2});
+r=await call('/api/stats',{headers:auth});out=await r.json();assert.deepEqual(out.stats,{total:3,valid:2,notYetValid:0,revoked:0,expired:1,issuers:1,courses:2});
 r=await call(`/api/certificates/${issued.certificate.id}/revoke`,{method:'POST',headers:auth,body:JSON.stringify({reason:'Issued in error'})});assert.equal(r.status,200);
 r=await call('/api/verify?token='+encodeURIComponent(issued.token));out=await r.json();assert.equal(out.status,'revoked');
 r=await call('/api/audit?action=revoked',{headers:auth});out=await r.json();assert.equal(out.count,1);assert.equal(out.events[0].detail,'Issued in error');
@@ -82,3 +84,33 @@ rout=await rr.json();assert.equal(rout.valid,false);assert.equal(rout.status,'no
 rr=await worker.fetch(new Request('https://api.example/api/certificates/'+futureCert.certificate.id),rotatedEnv);
 rout=await rr.json();assert.equal(rout.valid,false);assert.equal(rout.status,'not_yet_valid');
 console.log('Cycle 2 backend regression tests passed.');
+
+// Cycle 6 regressions: grade/course-code record match, case-insensitive ID,
+// not-yet-valid stats/filter, LIKE escaping, body size, control characters.
+const futurePayload=JSON.parse(Buffer.from(futureCert.token.split('.')[0],'base64url'));futurePayload.g='A+';
+const mismatchBody=Buffer.from(JSON.stringify(futurePayload)).toString('base64url');
+rr=await worker.fetch(new Request('https://api.example/api/verify?token='+encodeURIComponent(mismatchBody+'.'+createHmac('sha256','rotated-secret').update(mismatchBody).digest('base64url'))),rotatedEnv);
+rout=await rr.json();assert.equal(rout.valid,false);assert.equal(rout.status,'invalid');
+rr=await worker.fetch(new Request('https://api.example/api/certificates/'+futureCert.certificate.id.toLowerCase()),rotatedEnv);
+rout=await rr.json();assert.equal(rr.status,200);assert.equal(rout.found,true);assert.equal(rout.certificate.id,futureCert.certificate.id);
+rr=await worker.fetch(new Request('https://api.example/api/stats',{headers:auth}),rotatedEnv);
+rout=await rr.json();assert.equal(rout.stats.notYetValid,1);assert.equal(rout.stats.valid,2);
+rr=await worker.fetch(new Request('https://api.example/api/certificates?status=not_yet_valid',{headers:auth}),rotatedEnv);
+rout=await rr.json();assert.equal(rout.count,1);assert.equal(rout.certificates[0].status,'not_yet_valid');
+rr=await worker.fetch(new Request('https://api.example/api/certificates?status=valid',{headers:auth}),rotatedEnv);
+rout=await rr.json();assert.ok(rout.certificates.every(c=>c.status==='valid'));
+rr=await worker.fetch(new Request('https://api.example/api/certificates?q='+encodeURIComponent('%'),{headers:auth}),rotatedEnv);
+rout=await rr.json();assert.equal(rout.count,0);
+rr=await worker.fetch(new Request('https://api.example/api/certificates',{method:'POST',headers:auth,body:JSON.stringify({name:'Case Test',course:'X',issuer:'Y'})}),rotatedEnv);
+assert.equal(rr.status,201);const caseCert=await rr.json();
+rr=await worker.fetch(new Request(`https://api.example/api/certificates/${caseCert.certificate.id.toLowerCase()}/revoke`,{method:'POST',headers:auth,body:JSON.stringify({reason:'case'})}),rotatedEnv);
+rout=await rr.json();assert.equal(rr.status,200);assert.equal(rout.id,caseCert.certificate.id);
+rr=await worker.fetch(new Request('https://api.example/api/audit?action=revoked&certificateId='+caseCert.certificate.id,{headers:auth}),rotatedEnv);
+rout=await rr.json();assert.equal(rout.count,1);
+rr=await worker.fetch(new Request('https://api.example/api/certificates',{method:'POST',headers:auth,body:JSON.stringify({name:'A'.repeat(300000),course:'X',issuer:'Y'})}),rotatedEnv);
+assert.equal(rr.status,413);
+rr=await worker.fetch(new Request('https://api.example/api/certificates',{method:'POST',headers:auth,body:JSON.stringify({name:'Ali\nID: FAKE',course:'X',issuer:'Y'})}),rotatedEnv);
+assert.equal(rr.status,400);
+rr=await worker.fetch(new Request('https://api.example/api/certificates',{method:'POST',headers:auth,body:'{not json'}),rotatedEnv);
+assert.equal(rr.status,400);
+console.log('Cycle 6 backend regression tests passed.');

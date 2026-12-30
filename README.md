@@ -1,6 +1,6 @@
 # CertVerify: Open Source Certificate Verification with Signed Tokens and QR Codes
 
-Version 1.1.0. Released under the MIT License.
+Version 1.2.0. Released under the MIT License.
 
 CertVerify is an open source system for issuing and verifying certificates with signed tokens and QR codes. A school, institute, workshop or online course enters the certificate details once. CertVerify creates a signed record and a verification link. Anyone can scan the QR code or open the link to check the certificate. If someone changes the name, course, grade or date after issuing, the signature check fails.
 
@@ -38,13 +38,14 @@ CertVerify presents that approach in an open source form that schools, institute
 - Verify by scanning a QR code, opening a verification link, pasting a token, or searching by certificate ID.
 - Short certificate-ID links by default, so QR codes stay easy to scan.
 - Compact signed-token links when record lookup is not available.
-- Clear result states: valid, expired, revoked, invalid, or unknown signing key.
+- Clear result states: valid, not yet valid (future issue date), expired, revoked, invalid, or unknown signing key.
+- Certificate ID search and revocation are case-insensitive, so an ID typed from a printed certificate works in lower case too.
 - Verification history stored in the browser, with a clear action.
 - Copy token, copy link and share actions.
 
 ### Issuer dashboard
 
-- Statistics for total, valid, expired and revoked certificates, plus issuer and course counts.
+- Statistics for total, valid, not-yet-valid, expired and revoked certificates, plus issuer and course counts.
 - Search and status filters over issued records.
 - Revoke a certificate with a reason. Revoked certificates fail verification even if the signature is mathematically correct.
 - Audit log for issued, bulk-issued, verified, verification-failed and revoked events.
@@ -232,6 +233,7 @@ Rules:
 - `grade`, `courseCode`, `recipientEmail`, `issued` and `expires` are optional.
 - Dates use `YYYY-MM-DD`. If `issued` is empty, the current date is used.
 - `expires` cannot be before `issued`.
+- Header names are matched case-insensitively: `courseCode`, `Course Code` and `COURSE_CODE` are the same column, and `email` is accepted for `recipientEmail`.
 - API bulk issuing accepts 1 to 100 certificates per request and validates every row before issuing any of them.
 - After issuing, download the results CSV to keep certificate IDs, verification links and tokens.
 
@@ -242,13 +244,13 @@ The backend is a Cloudflare Worker. Public endpoints need no key. Issuer endpoin
 | Method | Endpoint | Access | Purpose |
 | --- | --- | --- | --- |
 | `GET` | `/health` | Public | Service status, version, features, active key ID and available key IDs |
-| `GET` | `/api/verify?token=...` | Public | Verify a signed token |
+| `GET` | `/api/verify` with `token` query parameter | Public | Verify a signed token |
 | `POST` | `/api/verify` | Public | Verify a token sent as JSON, `{ "token": "..." }` |
 | `GET` | `/api/certificates/:id` | Public | Look up a certificate by ID without exposing token, email or metadata |
 | `POST` | `/api/certificates` | Issuer | Issue one certificate |
 | `POST` | `/api/certificates/bulk` | Issuer | Issue 1 to 100 certificates from `{ "certificates": [...] }` |
 | `GET` | `/api/certificates?q=&status=&issuer=&limit=&offset=` | Issuer | Search and list certificate records |
-| `GET` | `/api/stats` | Issuer | Totals for valid, expired, revoked, issuers and courses |
+| `GET` | `/api/stats` | Issuer | Totals for valid, not-yet-valid, expired, revoked, issuers and courses |
 | `GET` | `/api/audit?certificateId=&action=&limit=&offset=` | Issuer | Read audit log events |
 | `POST` | `/api/certificates/:id/revoke` | Issuer | Revoke a certificate, with optional JSON `reason` |
 
@@ -366,6 +368,23 @@ npm run test:backend
 ```
 
 Coverage includes token issuing and verification, tamper detection, wrong keys, compact payloads, legacy tokens, key rotation, unknown key IDs, short and token QR links, QR density classification, CSV parsing, backend authorisation, validation, bulk issuing, expiry, lookup, search, statistics, revocation and audit logging.
+
+## Changelog
+
+### 1.2.0
+
+- Fixed bulk CSV headers: `courseCode` and `recipientEmail` columns were silently dropped because headers were lowercased; headers are now matched case-insensitively with common aliases.
+- Fixed CSV parsing so a quote inside an unquoted cell no longer swallows the rest of the file, and strengthened spreadsheet formula-injection protection in exported CSV.
+- Backend verification now also compares grade and course code against the issuer record.
+- Certificate ID lookup and revocation are case-insensitive in both demo and API modes.
+- Future-dated certificates are counted and filterable as not-yet-valid in statistics, search and the dashboard, instead of being counted as valid.
+- Request body size limit is enforced on the actual body, and API error responses (400/413) are returned correctly instead of becoming server errors.
+- Certificate fields reject control and text-direction override characters; custom certificate IDs from CSV are format-checked and duplicate IDs in one bulk file are rejected before anything is issued.
+- Search text is matched literally (`%` and `_` are no longer wildcards), unverified token details are labelled as untrusted claims, and saving a plain-HTTP API base URL warns that the issuer key would travel unencrypted.
+
+### 1.1.0
+
+- Future-dated certificates report `not_yet_valid`, token payloads are checked against the issuer record, CSV import/export hardened (headers, BOM, formula injection), constant-time signature comparison and crypto-random certificate IDs.
 
 ## Roadmap
 
