@@ -10,22 +10,32 @@ function normalizeHeader(h){
 }
 function parseCSV(text){
  text=String(text??'').replace(/^\ufeff/,'');
- const rows=[];let row=[],cell='',quoted=false,started=false;
+ const rows=[];let row=[],cell='',quoted=false,started=false,quoteRow=0;
  const endCell=()=>{row.push(cell);cell='';started=false;};
  for(let i=0;i<text.length;i++){const c=text[i],n=text[i+1];
   if(quoted){if(c==='"'&&n==='"'){cell+='"';i++;}else if(c==='"')quoted=false;else cell+=c;}
-  else if(c==='"'&&!started){quoted=true;started=true;}
+  else if(c==='"'&&!started){quoted=true;started=true;quoteRow=rows.length+1;}
   else if(c===',')endCell();
   else if(c==='\n'){endCell();rows.push(row);row=[];}
   else if(c!=='\r'){cell+=c;started=true;}
  }
+ if(quoted)throw new Error('Row '+quoteRow+': quoted cell is not closed. Add the closing quote or remove the opening quote.');
  if(cell||row.length){row.push(cell);rows.push(row);}
- const clean=rows.filter(r=>r.some(x=>String(x).trim()));
+ // Keep original row numbers so shape errors point at the spreadsheet row,
+ // even when blank lines are skipped.
+ const clean=rows.map((r,i)=>({r,n:i+1})).filter(x=>x.r.some(v=>String(v).trim()));
  if(!clean.length)return[];
- const headers=clean[0].map(normalizeHeader);
- return clean.slice(1).map(r=>{
+ const headers=clean[0].r.map(normalizeHeader);
+ const seen=new Set();
+ headers.forEach((h,i)=>{
+  if(!h)throw new Error('Row '+clean[0].n+': header column '+(i+1)+' is empty. Give every column a header name.');
+  if(seen.has(h))throw new Error('Duplicate CSV header "'+h+'" in row '+clean[0].n+'. Each column may appear only once; remove or rename the duplicate.');
+  seen.add(h);
+ });
+ return clean.slice(1).map(({r,n})=>{
+  if(r.length!==headers.length)throw new Error('Row '+n+': expected '+headers.length+' columns but found '+r.length+'. Check for an unquoted comma or a missing value in this row.');
   const out={};
-  headers.forEach((h,i)=>{const v=(r[i]||'').trim();if(h&&!(h in out&&out[h]))out[h]=v;});
+  headers.forEach((h,i)=>{out[h]=(r[i]||'').trim();});
   return out;
  });
 }

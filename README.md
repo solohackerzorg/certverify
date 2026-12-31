@@ -1,6 +1,6 @@
 # CertVerify: Open Source Certificate Verification with Signed Tokens and QR Codes
 
-Version 1.2.0. Released under the MIT License.
+Version 1.3.0. Released under the MIT License.
 
 CertVerify is an open source system for issuing and verifying certificates with signed tokens and QR codes. A school, institute, workshop or online course enters the certificate details once. CertVerify creates a signed record and a verification link. Anyone can scan the QR code or open the link to check the certificate. If someone changes the name, course, grade or date after issuing, the signature check fails.
 
@@ -27,7 +27,7 @@ CertVerify presents that approach in an open source form that schools, institute
 ### Issuing
 
 - Issue one certificate from a simple form.
-- Issue a full class from a CSV file, with preview before issuing.
+- Issue a full class from a CSV file, with preview before issuing. Strict CSV shape validation rejects rows with too many or too few columns, duplicate headers and unclosed quotes, naming the exact row, so an unquoted comma cannot silently shift certificate fields.
 - Bulk API issuing for 1 to 100 certificates in one request. Every row is validated before any certificate in the batch is issued.
 - Certificate fields for name, course, issuer, grade, course code, recipient email, issue date and expiry date.
 - Printable certificate view with QR code and verification link.
@@ -55,7 +55,7 @@ CertVerify presents that approach in an open source form that schools, institute
 - HMAC-SHA256 signed tokens with key IDs (`kid`) for safe key rotation.
 - Backend signing on the server, so the signing secret never reaches a browser in production.
 - Issuer API key required for issuing, listing, statistics, audit and revocation.
-- Public lookup by certificate ID without exposing the token, recipient email or metadata.
+- Public lookup by certificate ID without exposing the token, recipient email, metadata or the internal revocation reason.
 - Strong validation for field types, lengths, email, real dates and expiry order.
 - Rate-limit headers, request IDs and security headers on API responses.
 - Demo mode for learning and API mode for production, in one clean responsive interface for phones, tablets, laptops and desktop screens.
@@ -234,6 +234,7 @@ Rules:
 - Dates use `YYYY-MM-DD`. If `issued` is empty, the current date is used.
 - `expires` cannot be before `issued`.
 - Header names are matched case-insensitively: `courseCode`, `Course Code` and `COURSE_CODE` are the same column, and `email` is accepted for `recipientEmail`.
+- Every row must have exactly as many columns as the header row. Extra or missing columns, duplicate headers and unclosed quotes are rejected with the row number, so quote any value that contains a comma.
 - API bulk issuing accepts 1 to 100 certificates per request and validates every row before issuing any of them.
 - After issuing, download the results CSV to keep certificate IDs, verification links and tokens.
 
@@ -370,6 +371,16 @@ npm run test:backend
 Coverage includes token issuing and verification, tamper detection, wrong keys, compact payloads, legacy tokens, key rotation, unknown key IDs, short and token QR links, QR density classification, CSV parsing, backend authorisation, validation, bulk issuing, expiry, lookup, search, statistics, revocation and audit logging.
 
 ## Changelog
+
+### 1.3.0
+
+- Strict CSV shape validation for bulk issuing: rows with too many or too few columns, duplicate headers (including aliases such as `courseCode` plus `Course Code`), empty headers and unclosed quotes are rejected with the exact row number before anything is issued.
+- Backend validation now rejects non-text `issued`/`expires` values instead of silently dropping them, so a numeric expiry can no longer create a certificate that never expires.
+- Public lookup and token verification no longer expose the internal revocation reason or revocation time; issuers still see them in the authenticated list.
+- The revoke endpoint enforces the same 256 KB request body limit as every other endpoint and rejects a non-text reason.
+- Fractional `limit`/`offset` paging values are floored instead of causing database errors, and audit logs cap stored certificate IDs from unverified tokens.
+- Issuing a future-dated or already-expired certificate now reports `not_yet_valid`/`expired` immediately in the API response and the demo, instead of always showing valid.
+- Demo/library revocation checks are case-insensitive, a blocked QR library no longer loses the issued demo record (the verification link is shown as text), the dashboard stats grid fits all seven cards, and verification results are announced to screen readers.
 
 ### 1.2.0
 

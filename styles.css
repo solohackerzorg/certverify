@@ -135,7 +135,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .sectionHead{display:flex;justify-content:space-between;gap:18px;align-items:flex-start;
   flex-wrap:wrap;margin-bottom:6px}
 .sectionHead h3{margin:0}
-.stats{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin:20px 0 26px}
+.stats{display:grid;grid-template-columns:repeat(7,1fr);gap:12px;margin:20px 0 26px}
 .stat{background:var(--surface-2);border:1px solid var(--line);
   border-radius:var(--radius);padding:16px}
 .stat strong{font-size:28px;line-height:1.1;display:block;letter-spacing:-.02em}

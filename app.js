@@ -31,16 +31,18 @@ function certData(){return{name:$('name').value,course:$('course').value,issuer:
 function baseUrl(){return location.origin+location.pathname}
 function shareUrl(token,id,mode){return mode==='token'?tokenVerificationUrl(baseUrl(),token,id):shortVerificationUrl(baseUrl(),id)}
 function legacyKeys(){const raw=$('legacyKeys').value.trim();if(!raw)return{};const parsed=JSON.parse(raw);if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Legacy signing keys must be a JSON object mapping key IDs to secrets.');return parsed;}
-function drawQr(el,link,size){el.innerHTML='';new QRCode(el,{text:link,width:size,height:size,correctLevel:QRCode.CorrectLevel.M});}
+function drawQr(el,link,size){el.innerHTML='';if(typeof QRCode==='undefined'){el.textContent='QR code unavailable offline. Use this verification link: '+link;return;}new QRCode(el,{text:link,width:size,height:size,correctLevel:QRCode.CorrectLevel.M});}
 function updateQr(){
  if(!last)return;const link=shareUrl(last.token,last.certificate.id,$('qrMode').value),density=qrDensity(link);
  $('shareLink').value=link;$('qrWarning').textContent=density.warning||`QR link length: ${density.length} characters (${density.level} density).`;
  drawQr($('qr'),link,240);drawQr($('printQr'),link,150);$('printLink').textContent='Verify this certificate: '+link;
 }
+function isRevoked(id){return store.get('certverify-revoked',[]).some(x=>String(x).toUpperCase()===String(id).toUpperCase());}
 function saveDemoRecord(cert,token){const rows=store.get('certverify-records',[]).filter(r=>r.id!==cert.id);rows.unshift({...cert,token,status:cert.status||'valid'});store.set('certverify-records',rows.slice(0,200));}
 function showIssued(cert,token){
  last={certificate:cert,token};$('issuedBox').hidden=false;$('tokenOut').value=token;$('tokenIn').value=token;$('lookupId').value=cert.id;
- $('issuedSummary').innerHTML=`<strong>${esc(cert.name)}</strong> · ${esc(cert.course)}<br><span class="badge valid">valid</span> ID ${esc(cert.id)} · Issued ${esc(cert.issued)}${cert.expires?' · Expires '+esc(cert.expires):''}`;
+ const today=new Date().toISOString().slice(0,10),status=cert.status||(cert.issued>today?'not_yet_valid':cert.expires&&cert.expires<today?'expired':'valid');
+ $('issuedSummary').innerHTML=`<strong>${esc(cert.name)}</strong> · ${esc(cert.course)}<br><span class="badge ${esc(status)}">${esc(status)}</span> ID ${esc(cert.id)} · Issued ${esc(cert.issued)}${cert.expires?' · Expires '+esc(cert.expires):''}`;
  $('printName').textContent=cert.name;$('printCourse').textContent=cert.course;$('printIssuer').textContent=cert.issuer;$('printId').textContent=cert.id;
  $('printMeta').textContent=`Grade: ${cert.grade||'Not stated'}${cert.courseCode?' · Course code: '+cert.courseCode:''} · Issued: ${cert.issued}${cert.expires?' · Expires: '+cert.expires:''}`;
  updateQr();
@@ -48,7 +50,7 @@ function showIssued(cert,token){
 $('issue').onclick=async()=>{
  try{$('issueMsg').textContent='Issuing...';const data=certData();
   if(settings().mode==='api'){const d=await api('/api/certificates',{method:'POST',auth:true,body:JSON.stringify(data)});showIssued(d.certificate,d.token);}
-  else{const d=await issueCertificate(data,$('secret').value,{kid:$('kid').value});showIssued(d.payload,d.token);saveDemoRecord(d.payload,d.token);}
+  else{const d=await issueCertificate(data,$('secret').value,{kid:$('kid').value});saveDemoRecord(d.payload,d.token);showIssued(d.payload,d.token);}
   $('issueMsg').textContent='Certificate issued successfully.';refreshIssuer();
  }catch(e){$('issueMsg').textContent=e.message;}
 };
@@ -102,7 +104,7 @@ $('lookup').onclick=async()=>{
  const id=$('lookupId').value.trim();if(!id)return;
  try{
   if(settings().mode==='api'){const d=await api('/api/certificates/'+encodeURIComponent(id));showResult(d.valid,d.status,d.certificate,d.valid?'':'This certificate is '+d.status+'.');}
-  else{const row=store.get('certverify-records',[]).find(r=>String(r.id).toUpperCase()===id.toUpperCase());if(!row)throw new Error('Certificate ID was not found in this browser demo records.');const today=new Date().toISOString().slice(0,10),expired=row.expires&&row.expires<today;const status=store.get('certverify-revoked',[]).includes(row.id)?'revoked':row.issued>today?'not_yet_valid':expired?'expired':'valid';showResult(status==='valid',status,row,status==='valid'?'':'This certificate is '+status+'.');}
+  else{const row=store.get('certverify-records',[]).find(r=>String(r.id).toUpperCase()===id.toUpperCase());if(!row)throw new Error('Certificate ID was not found in this browser demo records.');const today=new Date().toISOString().slice(0,10),expired=row.expires&&row.expires<today;const status=isRevoked(row.id)?'revoked':row.issued>today?'not_yet_valid':expired?'expired':'valid';showResult(status==='valid',status,row,status==='valid'?'':'This certificate is '+status+'.');}
  }catch(e){showResult(false,'not_found',null,e.message);}
 };
 function renderStats(s){$('stats').innerHTML=[['total','Total'],['valid','Valid'],['notYetValid','Not yet valid'],['expired','Expired'],['revoked','Revoked'],['issuers','Issuers'],['courses','Courses']].map(([k,label])=>`<div class="stat"><strong>${esc(s[k]??0)}</strong><span>${label}</span></div>`).join('');}
@@ -112,7 +114,7 @@ function renderRecords(rows){
 }
 function demoRows(){
  const revoked=store.get('certverify-revoked',[]),today=new Date().toISOString().slice(0,10);
- return store.get('certverify-records',[]).map(r=>({...r,status:revoked.includes(r.id)?'revoked':r.issued>today?'not_yet_valid':r.expires&&r.expires<today?'expired':'valid'}));
+ return store.get('certverify-records',[]).map(r=>({...r,status:revoked.some(id=>String(id).toUpperCase()===String(r.id).toUpperCase())?'revoked':r.issued>today?'not_yet_valid':r.expires&&r.expires<today?'expired':'valid'}));
 }
 async function refreshIssuer(){
  try{

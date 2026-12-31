@@ -59,3 +59,19 @@ const {parseCSV,toCSV}=require('../src/csv');
  assert.equal(custom.payload.id,'CV-CUSTOM-1');
  console.log('Cycle 6 CertVerify regression tests passed');
 })();
+// Cycle 12 regressions: strict CSV shape validation with row numbers and
+// case-insensitive revoked IDs in library/demo verification.
+(async()=>{
+ assert.throws(()=>parseCSV('name,course,issuer\nAli,Web,Inst,Extra'),/Row 2: expected 3 columns but found 4/);
+ assert.throws(()=>parseCSV('name,course,issuer\nAli,Web'),/Row 2: expected 3 columns but found 2/);
+ assert.throws(()=>parseCSV('name,course,issuer\nAli,Web,Inst\n\nSara,Sec'),/Row 4: expected 3 columns but found 2/);
+ assert.throws(()=>parseCSV('name,Name,course,issuer\nAli,Ali,Web,Inst'),/Duplicate CSV header "name"/);
+ assert.throws(()=>parseCSV('name,course,issuer,courseCode,Course Code\nAli,Web,Inst,W1,W2'),/Duplicate CSV header "courseCode"/);
+ assert.throws(()=>parseCSV('name,course,issuer\n"Ali,Web,Inst'),/Row 2: quoted cell is not closed/);
+ const ok=parseCSV('name,course,issuer\n"Ahmed, Ali",Web,Inst\n\n');
+ assert.equal(ok.length,1);assert.equal(ok[0].name,'Ahmed, Ali');
+ const issued=await issueCertificate({name:'Case Revoke',course:'X',issuer:'Y',issued:'2026-01-01'},'s');
+ const r=await verifyToken(issued.token,'s',{today:'2026-06-01',revokedIds:[issued.payload.id.toLowerCase()]});
+ assert.equal(r.status,'revoked');
+ console.log('Cycle 12 CertVerify token/CSV regression tests passed');
+})();

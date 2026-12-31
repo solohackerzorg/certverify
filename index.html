@@ -177,7 +177,7 @@ Usman Ali,Cyber Security,Example Institute,B,SEC-201,2026-12-14,</textarea></lab
       <button id="bulkIssue" class="primary">Issue all</button>
       <button id="downloadBulk" disabled>Download results CSV</button>
     </div>
-    <div id="bulkBox" class="tableWrap" tabindex="0" aria-label="Bulk issuing results"></div>
+    <div id="bulkBox" class="tableWrap" tabindex="0" aria-label="Bulk issuing results" aria-live="polite"></div>
   </section>
 
   <!-- VERIFY -->
@@ -196,7 +196,7 @@ Usman Ali,Cyber Security,Example Institute,B,SEC-201,2026-12-14,</textarea></lab
       <button id="lookup">Search ID</button>
     </div>
     <p class="note">Short QR codes contain only the certificate ID. ID search uses the backend API; in demo mode it checks certificates issued and saved in this browser, so use the compact token link when the scanner will not have that record.</p>
-    <div id="result" hidden></div>
+    <div id="result" hidden aria-live="polite"></div>
     <hr>
     <div class="sectionHead">
       <h3>Verification history</h3>

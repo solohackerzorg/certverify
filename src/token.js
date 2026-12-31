@@ -64,7 +64,7 @@ async function verifyToken(token,secret,options={}){
   if(!payload.id||!payload.name||!payload.course||!payload.issuer||['id','name','course','issuer','grade','courseCode'].some(k=>typeof payload[k]!=='string')||!isDate(payload.issued)||(payload.expires&&!isDate(payload.expires)))return{valid:false,status:'invalid',kid,reason:'Token payload is incomplete or has invalid dates.',payload};
   if(payload.issued>today)return{valid:false,status:'not_yet_valid',kid,reason:'This certificate is not valid yet. Its issue date is in the future.',payload};
   if(payload.expires&&payload.expires<today)return{valid:false,status:'expired',kid,reason:'This certificate has expired.',payload};
-  if((options.revokedIds||[]).includes(payload.id))return{valid:false,status:'revoked',kid,reason:'This certificate has been revoked.',payload};
+  if((options.revokedIds||[]).some(id=>String(id).toUpperCase()===String(payload.id).toUpperCase()))return{valid:false,status:'revoked',kid,reason:'This certificate has been revoked.',payload};
   return{valid:true,status:'valid',kid,payload};
  }catch(e){return{valid:false,status:'invalid',reason:e.message||'Token could not be read.'};}
 }

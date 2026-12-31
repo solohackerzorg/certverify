@@ -2,7 +2,7 @@
 // Secrets: ISSUER_API_KEY plus SIGNING_KEYS JSON (kid -> secret) and/or
 // legacy SIGNING_SECRET (treated as kid v1). ACTIVE_KID selects signing key.
 // Binding: DB. Optional vars: ALLOWED_ORIGIN, RATE_LIMIT_PER_MINUTE.
-const enc=new TextEncoder(), VERSION='1.2.0', buckets=new Map();
+const enc=new TextEncoder(), VERSION='1.3.0', buckets=new Map();
 const b64url=b=>{let s='';for(const x of new Uint8Array(b))s+=String.fromCharCode(x);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
 const decode=s=>{const b=s.replace(/-/g,'+').replace(/_/g,'/');const bin=atob(b+'='.repeat((4-b.length%4)%4));return new TextDecoder().decode(Uint8Array.from(bin,c=>c.charCodeAt(0)))};
 async function hmac(secret,msg){const k=await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);return b64url(await crypto.subtle.sign('HMAC',k,enc.encode(msg)))}
@@ -31,8 +31,10 @@ function validate(data){
  for(const[k,max]of Object.entries(fields)){const v=data[k]??'';if(typeof v!=='string')return{error:`${k} must be text.`};out[k]=v.trim();if(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(out[k]))return{error:`${k} must not contain control or text-direction override characters.`};if(out[k].length>max)return{error:`${k} is too long.`}}
  if(!out.name||!out.course||!out.issuer)return{error:'name, course and issuer are required.'};
  if(out.recipientEmail&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(out.recipientEmail))return{error:'recipientEmail is not valid.'};
- out.issued=typeof data.issued==='string'&&data.issued?data.issued:new Date().toISOString().slice(0,10);
- out.expires=typeof data.expires==='string'?data.expires:'';
+ if(data.issued!==undefined&&data.issued!==null&&typeof data.issued!=='string')return{error:'issued must be text.'};
+ if(data.expires!==undefined&&data.expires!==null&&typeof data.expires!=='string')return{error:'expires must be text.'};
+ out.issued=typeof data.issued==='string'&&data.issued.trim()?data.issued.trim():new Date().toISOString().slice(0,10);
+ out.expires=typeof data.expires==='string'?data.expires.trim():'';
  if(!isDate(out.issued))return{error:'issued must be a real YYYY-MM-DD date.'};
  if(out.expires&&(!isDate(out.expires)||out.expires<out.issued))return{error:'expires must be a real date on or after issued.'};
  let metadata={};
@@ -68,8 +70,8 @@ function normalizePayload(p){
  if(p.i!==undefined||p.n!==undefined)return{v:p.v||3,kid:p.kid||'v1',id:p.i||'',name:p.n||'',course:p.c||'',issuer:p.u||'',grade:p.g||'',courseCode:p.cc||'',issued:p.d||'',expires:p.x||''};
  return{...p,kid:p.kid||'v1',grade:p.grade||'',courseCode:p.courseCode||'',expires:p.expires||''};
 }
-async function audit(env,action,certId,detail=''){try{await env.DB.prepare('INSERT INTO audit_logs (action, certificate_id, detail) VALUES (?, ?, ?)').bind(action,certId||null,String(detail).slice(0,500)).run()}catch{/* audit must not break core flow if migration pending */}}
-function publicCert(row,includeMetadata=false){if(!row)return null;let metadata={};try{metadata=JSON.parse(row.metadata||'{}')}catch{}const today=new Date().toISOString().slice(0,10),expired=!!row.expires&&row.expires<today,notYet=row.issued>today;return{id:row.id,name:row.name,course:row.course,issuer:row.issuer,grade:row.grade||'',courseCode:row.course_code||'',issued:row.issued,expires:row.expires||'',status:row.status==='valid'&&notYet?'not_yet_valid':expired&&row.status==='valid'?'expired':row.status,...(includeMetadata?{metadata}:{}),createdAt:row.created_at||null,revokedAt:row.revoked_at||null,revokedReason:row.revoked_reason||''}}
+async function audit(env,action,certId,detail=''){try{await env.DB.prepare('INSERT INTO audit_logs (action, certificate_id, detail) VALUES (?, ?, ?)').bind(action,certId?String(certId).slice(0,64):null,String(detail).slice(0,500)).run()}catch{/* audit must not break core flow if migration pending */}}
+function publicCert(row,includeMetadata=false){if(!row)return null;let metadata={};try{metadata=JSON.parse(row.metadata||'{}')}catch{}const today=new Date().toISOString().slice(0,10),expired=!!row.expires&&row.expires<today,notYet=row.issued>today;return{id:row.id,name:row.name,course:row.course,issuer:row.issuer,grade:row.grade||'',courseCode:row.course_code||'',issued:row.issued,expires:row.expires||'',status:row.status==='valid'&&notYet?'not_yet_valid':expired&&row.status==='valid'?'expired':row.status,...(includeMetadata?{metadata,revokedAt:row.revoked_at||null,revokedReason:row.revoked_reason||''}:{}),createdAt:row.created_at||null}}
 async function createOne(env,input){
  const keys=signingKeys(env),kid=activeKid(env,keys);
  const p={v:3,kid,id:'CV-'+crypto.randomUUID().replace(/-/g,'').slice(0,16).toUpperCase(),name:input.name,course:input.course,issuer:input.issuer,issued:input.issued,expires:input.expires,grade:input.grade,courseCode:input.courseCode};
@@ -77,7 +79,8 @@ async function createOne(env,input){
  await env.DB.prepare(`INSERT INTO certificates (id,name,course,issuer,grade,course_code,recipient_email,issued,expires,metadata,token,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,'valid')`)
  .bind(p.id,p.name,p.course,p.issuer,p.grade,p.courseCode,input.recipientEmail,p.issued,p.expires||null,JSON.stringify(input.metadata),token).run();
  await audit(env,'issued',p.id,`${p.issuer} kid=${kid}`);
- return{certificate:{...p,metadata:input.metadata,status:'valid'},token,verificationPath:`/api/certificates/${encodeURIComponent(p.id)}`,tokenVerificationPath:`/api/verify?token=${encodeURIComponent(token)}`};
+ const today=new Date().toISOString().slice(0,10),status=p.issued>today?'not_yet_valid':p.expires&&p.expires<today?'expired':'valid';
+ return{certificate:{...p,metadata:input.metadata,status},token,verificationPath:`/api/certificates/${encodeURIComponent(p.id)}`,tokenVerificationPath:`/api/verify?token=${encodeURIComponent(token)}`};
 }
 async function issue(req,env,extra){const data=await body(req,env,extra),v=validate(data);if(v.error)return json(env,400,{error:v.error},extra);return json(env,201,await createOne(env,v.value),extra)}
 async function bulk(req,env,extra){
@@ -113,7 +116,7 @@ async function lookup(env,id,extra){
  if(!row)return json(env,404,{found:false,error:'Certificate not found.'},extra);
  const cert=publicCert(row);return json(env,200,{found:true,valid:cert.status==='valid',status:cert.status,certificate:cert},extra);
 }
-function page(url){const limit=Math.max(1,Math.min(100,Number(url.searchParams.get('limit'))||25)),offset=Math.max(0,Number(url.searchParams.get('offset'))||0);return{limit,offset}}
+function page(url){const limit=Math.floor(Math.max(1,Math.min(100,Number(url.searchParams.get('limit'))||25))),offset=Math.floor(Math.max(0,Number(url.searchParams.get('offset'))||0));return{limit,offset}}
 async function list(env,url,extra){
  const{limit,offset}=page(url),q=(url.searchParams.get('q')||'').trim().slice(0,120),status=url.searchParams.get('status')||'',issuerName=(url.searchParams.get('issuer')||'').trim().slice(0,120);
  if(status&&!['valid','revoked','expired','not_yet_valid'].includes(status))return json(env,400,{error:'status must be valid, revoked, expired or not_yet_valid.'},extra);
@@ -145,7 +148,12 @@ async function auditList(env,url,extra){
  return json(env,200,{count:(result.results||[]).length,limit,offset,events:result.results||[]},extra);
 }
 async function revoke(req,env,id,extra){
- let reason='';try{reason=String((await req.json()).reason||'').trim().slice(0,300)}catch{}
+ let reason='';
+ const len=Number(req.headers.get('Content-Length')||0);if(len>262144)throw json(env,413,{error:'Request body is too large.'},extra);
+ const text=await req.text();if(text.length>262144)throw json(env,413,{error:'Request body is too large.'},extra);
+ if(text.trim()){let parsed;try{parsed=JSON.parse(text)}catch{return json(env,400,{error:'Send valid JSON.'},extra)}
+  if(parsed&&parsed.reason!==undefined&&parsed.reason!==null&&typeof parsed.reason!=='string')return json(env,400,{error:'reason must be text.'},extra);
+  reason=String(parsed?.reason||'').trim().slice(0,300)}
  const existing=await env.DB.prepare('SELECT id, status FROM certificates WHERE UPPER(id) = UPPER(?)').bind(String(id).trim()).first();
  if(!existing)return json(env,404,{error:'Certificate not found.'},extra);
  if(existing.status!=='valid')return json(env,409,{error:'Certificate is already revoked.',id:existing.id,status:existing.status},extra);
@@ -164,7 +172,7 @@ export default{async fetch(req,env){
  let keys;try{keys=signingKeys(env)}catch(e){return json(env,500,{error:e.message},extra)}
   if(!Object.keys(keys).length||!env.ISSUER_API_KEY||!env.DB)return json(env,500,{error:'Backend is not configured yet.'},extra);
  try{
-  if(url.pathname==='/health'&&req.method==='GET')return json(env,200,{ok:true,service:'certverify',version:VERSION,features:['expiry','lookup','search','stats','bulk','audit','revocation','key-rotation','short-qr','not-yet-valid','case-insensitive-id'],activeKid:env.ACTIVE_KID||'v1',keyIds:Object.keys(keys).sort()},extra);
+  if(url.pathname==='/health'&&req.method==='GET')return json(env,200,{ok:true,service:'certverify',version:VERSION,features:['expiry','lookup','search','stats','bulk','audit','revocation','key-rotation','short-qr','not-yet-valid','case-insensitive-id','csv-shape-validation','public-revocation-privacy'],activeKid:env.ACTIVE_KID||'v1',keyIds:Object.keys(keys).sort()},extra);
   if(url.pathname==='/api/verify'&&['GET','POST'].includes(req.method))return await verify(req,env,url,extra);
   const byId=url.pathname.match(/^\/api\/certificates\/([^/]+)$/);
   if(byId&&req.method==='GET')return await lookup(env,decodeURIComponent(byId[1]),extra);
