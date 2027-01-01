@@ -4,7 +4,7 @@ const certs=new Map(), audits=[];
 function matches(row,sql,args){
  let i=0;
  if(sql.includes('(id LIKE')){const q=args[i].slice(1,-1).replace(/\\(.)/g,'$1').toLowerCase();i+=4;if(![row.id,row.name,row.course,row.issuer].some(x=>x.toLowerCase().includes(q)))return false}
- if(sql.includes('issuer = ?')){if(row.issuer!==args[i++])return false}
+ if(sql.includes('issuer = ?')){const v=args[i++];if(sql.includes('COLLATE NOCASE')?row.issuer.toLowerCase()!==String(v).toLowerCase():row.issuer!==v)return false}
  if(sql.includes("status = 'revoked'")&&row.status!=='revoked')return false;
  const today=new Date().toISOString().slice(0,10);
  if(sql.includes("expires < date('now')")&&!(row.status==='valid'&&row.expires&&row.expires<today))return false;
@@ -13,9 +13,16 @@ function matches(row,sql,args){
  if(sql.includes("issued > date('now')")&&!(row.issued>today))return false;
  return true;
 }
-const DB={prepare(sql){const make=(args)=>({
+const DB={
+ // D1 batch() is transactional: if any statement fails, none are applied.
+ async batch(statements){
+  const certSnapshot=new Map([...certs].map(([k,v])=>[k,{...v}])),auditSnapshot=audits.length;
+  try{const out=[];for(const s of statements)out.push(await s.run());return out}
+  catch(e){certs.clear();for(const[k,v]of certSnapshot)certs.set(k,v);audits.length=auditSnapshot;throw e}
+ },
+ prepare(sql){const make=(args)=>({
  async run(){
-  if(sql.startsWith('INSERT INTO certificates')){const[id,name,course,issuer,grade,course_code,recipient_email,issued,expires,metadata,token]=args;certs.set(id,{id,name,course,issuer,grade,course_code,recipient_email,issued,expires,metadata,token,status:'valid',created_at:new Date().toISOString(),revoked_at:null,revoked_reason:''});return{meta:{changes:1}}}
+  if(sql.startsWith('INSERT INTO certificates')){const[id,name,course,issuer,grade,course_code,recipient_email,issued,expires,metadata,token]=args;if(name==='FAIL-MID-BATCH')throw new Error('simulated D1 failure');if([...certs.values()].some(r=>r.id.toUpperCase()===String(id).toUpperCase()))throw new Error('UNIQUE constraint failed: certificates.id');certs.set(id,{id,name,course,issuer,grade,course_code,recipient_email,issued,expires,metadata,token,status:'valid',created_at:new Date().toISOString(),revoked_at:null,revoked_reason:''});return{meta:{changes:1}}}
   if(sql.startsWith('INSERT INTO audit_logs')){audits.push({id:audits.length+1,action:args[0],certificate_id:args[1],detail:args[2],created_at:new Date().toISOString()});return{meta:{changes:1}}}
   if(sql.startsWith('UPDATE certificates')){const row=certs.get(args[1]);if(!row||row.status!=='valid')return{meta:{changes:0}};row.status='revoked';row.revoked_reason=args[0];row.revoked_at=new Date().toISOString();return{meta:{changes:1}}}
   throw new Error('Unexpected run SQL '+sql);
@@ -25,7 +32,7 @@ const DB={prepare(sql){const make=(args)=>({
   if(sql.includes('UPPER(id)'))return[...certs.values()].find(r=>r.id.toUpperCase()===String(args[0]).trim().toUpperCase())||null;return certs.get(args[0])||null;
  },
  async all(){
-  if(sql.includes('FROM audit_logs')){let rows=[...audits].reverse(),i=0;if(sql.includes('certificate_id = ?')){const v=args[i++];rows=rows.filter(r=>r.certificate_id===v)}if(sql.includes('action = ?')){const v=args[i++];rows=rows.filter(r=>r.action===v)}return{results:rows.slice(args[i+1],args[i+1]+args[i])}}
+  if(sql.includes('FROM audit_logs')){let rows=[...audits].reverse(),i=0;if(sql.includes('UPPER(certificate_id)')){const v=args[i++];rows=rows.filter(r=>String(r.certificate_id||'').toUpperCase()===String(v).toUpperCase())}else if(sql.includes('certificate_id = ?')){const v=args[i++];rows=rows.filter(r=>r.certificate_id===v)}if(sql.includes('action = ?')){const v=args[i++];rows=rows.filter(r=>r.action===v)}return{results:rows.slice(args[i+1],args[i+1]+args[i])}}
   const limit=args.at(-2),offset=args.at(-1);return{results:[...certs.values()].filter(r=>matches(r,sql,args)).slice(offset,offset+limit)};
  }
 });return{bind:(...args)=>make(args),...make([])}}};
@@ -149,5 +156,41 @@ rr=await worker.fetch(new Request('https://api.example/api/verify?token='+encode
 rout=await rr.json();assert.equal(rout.status,'unknown_key');
 assert.ok(audits.every(a=>!a.certificate_id||a.certificate_id.length<=64));
 rr=await worker.fetch(new Request('https://api.example/health'),rotatedEnv);
-rout=await rr.json();assert.equal(rout.version,'1.3.0');
+rout=await rr.json();assert.equal(rout.version,'1.4.0');
 console.log('Cycle 12 backend regression tests passed.');
+
+// Cycle 17 regressions: custom certificate IDs in API mode, atomic bulk
+// issuing, malformed percent-encoding, case-insensitive audit/issuer
+// filters, and an upper bound on verification token length.
+const sizeBefore17=certs.size;
+rr=await worker.fetch(new Request('https://api.example/api/certificates',{method:'POST',headers:auth,body:JSON.stringify({id:'INST-2027-001',name:'Custom Id',course:'X',issuer:'Y'})}),rotatedEnv);
+assert.equal(rr.status,201);const customCert=await rr.json();assert.equal(customCert.certificate.id,'INST-2027-001');
+rr=await worker.fetch(new Request('https://api.example/api/certificates/inst-2027-001'),rotatedEnv);
+rout=await rr.json();assert.equal(rr.status,200);assert.equal(rout.certificate.id,'INST-2027-001');
+rr=await worker.fetch(new Request('https://api.example/api/verify?token='+encodeURIComponent(customCert.token)),rotatedEnv);
+rout=await rr.json();assert.equal(rout.valid,true);
+rr=await worker.fetch(new Request('https://api.example/api/certificates',{method:'POST',headers:auth,body:JSON.stringify({id:'inst-2027-001',name:'Dupe',course:'X',issuer:'Y'})}),rotatedEnv);
+assert.equal(rr.status,409);assert.equal(certs.size,sizeBefore17+1);
+rr=await worker.fetch(new Request('https://api.example/api/certificates',{method:'POST',headers:auth,body:JSON.stringify({id:'../../etc',name:'Bad Id',course:'X',issuer:'Y'})}),rotatedEnv);
+assert.equal(rr.status,400);assert.equal(certs.size,sizeBefore17+1);
+rr=await worker.fetch(new Request('https://api.example/api/certificates/bulk',{method:'POST',headers:auth,body:JSON.stringify({certificates:[{id:'BULK-A',name:'One',course:'X',issuer:'Y'},{id:'bulk-a',name:'Two',course:'X',issuer:'Y'}]})}),rotatedEnv);
+assert.equal(rr.status,400);rout=await rr.json();assert.ok(rout.errors.some(e=>e.index===1));assert.equal(certs.size,sizeBefore17+1);
+rr=await worker.fetch(new Request('https://api.example/api/certificates/bulk',{method:'POST',headers:auth,body:JSON.stringify({certificates:[{id:'BULK-NEW',name:'One',course:'X',issuer:'Y'},{id:'INST-2027-001',name:'Two',course:'X',issuer:'Y'}]})}),rotatedEnv);
+assert.equal(rr.status,409);rout=await rr.json();assert.ok(rout.errors.some(e=>e.index===1));assert.equal(certs.size,sizeBefore17+1);
+rr=await worker.fetch(new Request('https://api.example/api/certificates/bulk',{method:'POST',headers:auth,body:JSON.stringify({certificates:[{id:'BULK-OK-1',name:'One',course:'X',issuer:'Y'},{id:'BULK-OK-2',name:'FAIL-MID-BATCH',course:'X',issuer:'Y'}]})}),rotatedEnv);
+assert.equal(rr.status,500);assert.equal(certs.size,sizeBefore17+1);
+rr=await worker.fetch(new Request('https://api.example/api/certificates/bulk',{method:'POST',headers:auth,body:JSON.stringify({certificates:[{id:'BULK-OK-1',name:'One',course:'X',issuer:'Y'},{id:'BULK-OK-2',name:'Two',course:'X',issuer:'Y'}]})}),rotatedEnv);
+assert.equal(rr.status,201);rout=await rr.json();assert.equal(rout.count,2);assert.equal(rout.certificates[0].certificate.id,'BULK-OK-1');
+rr=await worker.fetch(new Request('https://api.example/api/certificates/%E0%A4%A'),rotatedEnv);
+assert.equal(rr.status,400);
+rr=await worker.fetch(new Request('https://api.example/api/certificates/%E0%A4%A/revoke',{method:'POST',headers:auth,body:'{}'}),rotatedEnv);
+assert.equal(rr.status,400);
+rr=await worker.fetch(new Request('https://api.example/api/audit?certificateId=inst-2027-001',{headers:auth}),rotatedEnv);
+rout=await rr.json();assert.ok(rout.count>=1);
+rr=await worker.fetch(new Request('https://api.example/api/certificates?issuer='+encodeURIComponent('test institute'),{headers:auth}),rotatedEnv);
+rout=await rr.json();assert.ok(rout.count>=1);
+rr=await worker.fetch(new Request('https://api.example/api/verify?token='+'a'.repeat(8193)+'.b'),rotatedEnv);
+rout=await rr.json();assert.equal(rout.valid,false);assert.equal(rout.status,'invalid');assert.match(rout.reason,/too long/i);
+rr=await worker.fetch(new Request('https://api.example/health'),rotatedEnv);
+rout=await rr.json();assert.equal(rout.version,'1.4.0');assert.ok(rout.features.includes('atomic-bulk'));assert.ok(rout.features.includes('custom-certificate-id'));
+console.log('Cycle 17 backend regression tests passed.');

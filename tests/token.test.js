@@ -75,3 +75,16 @@ const {parseCSV,toCSV}=require('../src/csv');
  assert.equal(r.status,'revoked');
  console.log('Cycle 12 CertVerify token/CSV regression tests passed');
 })();
+// Cycle 17 regressions: space-before-quote CSV cells, carriage-return
+// quoting on export, and an upper bound on verification token length.
+(async()=>{
+ const spacedQuote=parseCSV('name,course,issuer\n "Ali, A",Web,Inst\n\t"Sara, B",Security,Inst');
+ assert.equal(spacedQuote[0].name,'Ali, A');assert.equal(spacedQuote[0].course,'Web');
+ assert.equal(spacedQuote[1].name,'Sara, B');assert.equal(spacedQuote[1].course,'Security');
+ const literal=parseCSV('name,course,issuer\nAli "Pro Ahmed,Web,Inst');
+ assert.equal(literal[0].course,'Web');
+ assert.equal(parseCSV(toCSV([{name:'a\rb'}],['name']))[0].name,'a\rb');
+ const oversized=await verifyToken('a'.repeat(8193)+'.b','s');
+ assert.equal(oversized.valid,false);assert.equal(oversized.status,'invalid');assert.match(oversized.reason,/too long/i);
+ console.log('Cycle 17 CertVerify token/CSV regression tests passed');
+})();

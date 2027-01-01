@@ -1,7 +1,8 @@
 // Small RFC4180-style CSV parser/generator used by bulk issuing.
 // Header names are matched case-insensitively, so courseCode, Course Code and
 // COURSE_CODE all map to the same field. A quote only opens a quoted cell at
-// the very start of a cell; a quote inside an unquoted cell is literal text.
+// the start of a cell (leading whitespace from some spreadsheet exports is
+// dropped); a quote inside an unquoted cell is literal text.
 const HEADER_ALIASES={name:'name',studentname:'name',course:'course',issuer:'issuer',grade:'grade',coursecode:'courseCode',recipientemail:'recipientEmail',email:'recipientEmail',issued:'issued',issuedate:'issued',expires:'expires',expiry:'expires',expirydate:'expires',id:'id',certificateid:'id',kid:'kid'};
 function normalizeHeader(h){
  const key=String(h).trim().toLowerCase().replace(/[^a-z0-9]/g,'');
@@ -14,7 +15,7 @@ function parseCSV(text){
  const endCell=()=>{row.push(cell);cell='';started=false;};
  for(let i=0;i<text.length;i++){const c=text[i],n=text[i+1];
   if(quoted){if(c==='"'&&n==='"'){cell+='"';i++;}else if(c==='"')quoted=false;else cell+=c;}
-  else if(c==='"'&&!started){quoted=true;started=true;quoteRow=rows.length+1;}
+  else if(c==='"'&&(!started||!cell.trim())){quoted=true;started=true;cell='';quoteRow=rows.length+1;}
   else if(c===',')endCell();
   else if(c==='\n'){endCell();rows.push(row);row=[];}
   else if(c!=='\r'){cell+=c;started=true;}
@@ -40,7 +41,7 @@ function parseCSV(text){
  });
 }
 function toCSV(rows,headers){
- const esc=v=>{let s=String(v??'');if(/^\s*[=+\-@|%]/.test(s)||/^[\t\r]/.test(s))s="'"+s;return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;};
+ const esc=v=>{let s=String(v??'');if(/^\s*[=+\-@|%]/.test(s)||/^[\t\r]/.test(s))s="'"+s;return /[",\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;};
  return [headers.map(esc).join(','),...rows.map(r=>headers.map(h=>esc(r[h])).join(','))].join('\n');
 }
 if(typeof module!=='undefined')module.exports={parseCSV,toCSV,normalizeHeader};

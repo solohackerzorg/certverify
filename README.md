@@ -1,6 +1,6 @@
 # CertVerify: Open Source Certificate Verification with Signed Tokens and QR Codes
 
-Version 1.3.0. Released under the MIT License.
+Version 1.4.0. Released under the MIT License.
 
 CertVerify is an open source system for issuing and verifying certificates with signed tokens and QR codes. A school, institute, workshop or online course enters the certificate details once. CertVerify creates a signed record and a verification link. Anyone can scan the QR code or open the link to check the certificate. If someone changes the name, course, grade or date after issuing, the signature check fails.
 
@@ -28,7 +28,8 @@ CertVerify presents that approach in an open source form that schools, institute
 
 - Issue one certificate from a simple form.
 - Issue a full class from a CSV file, with preview before issuing. Strict CSV shape validation rejects rows with too many or too few columns, duplicate headers and unclosed quotes, naming the exact row, so an unquoted comma cannot silently shift certificate fields.
-- Bulk API issuing for 1 to 100 certificates in one request. Every row is validated before any certificate in the batch is issued.
+- Bulk API issuing for 1 to 100 certificates in one request. Every row is validated before any certificate in the batch is issued, and the batch is atomic: either every certificate lands or none do, so a mid-batch failure never leaves half a class issued.
+- Bring your own certificate serial numbers: an optional `id` (1-64 letters, numbers or hyphens) works in the CSV, the single-issue API and bulk API issuing, so pre-printed serials match the verification record. Duplicate IDs, inside the batch or already issued, are rejected before anything is created.
 - Certificate fields for name, course, issuer, grade, course code, recipient email, issue date and expiry date.
 - Printable certificate view with QR code and verification link.
 - Downloadable bulk results CSV with certificate IDs, links and tokens.
@@ -222,20 +223,20 @@ No build step is needed for the front end. It is plain HTML, CSS and JavaScript.
 Bulk issuing accepts a CSV file or pasted CSV text. The first row must be the header row. Supported columns:
 
 ```csv
-name,course,issuer,grade,courseCode,recipientEmail,issued,expires
-Ayesha Khan,Web Development Fundamentals,Example Institute,A,WD-101,ayesha@example.com,2026-12-14,2028-12-14
-Bilal Ahmed,Python Basics,Example Institute,B,PY-101,bilal@example.com,2026-12-14,
+name,course,issuer,grade,courseCode,recipientEmail,issued,expires,id
+Ayesha Khan,Web Development Fundamentals,Example Institute,A,WD-101,ayesha@example.com,2026-12-14,2028-12-14,INST-2026-001
+Bilal Ahmed,Python Basics,Example Institute,B,PY-101,bilal@example.com,2026-12-14,,INST-2026-002
 ```
 
 Rules:
 
 - `name`, `course` and `issuer` are required for every row.
-- `grade`, `courseCode`, `recipientEmail`, `issued` and `expires` are optional.
+- `grade`, `courseCode`, `recipientEmail`, `issued`, `expires` and `id` are optional. Use `id` for your own serial numbers (1-64 letters, numbers or hyphens, starting with a letter or number); leave it empty to get a generated ID. IDs are case-insensitive and must not repeat inside the file or match an already issued certificate.
 - Dates use `YYYY-MM-DD`. If `issued` is empty, the current date is used.
 - `expires` cannot be before `issued`.
 - Header names are matched case-insensitively: `courseCode`, `Course Code` and `COURSE_CODE` are the same column, and `email` is accepted for `recipientEmail`.
 - Every row must have exactly as many columns as the header row. Extra or missing columns, duplicate headers and unclosed quotes are rejected with the row number, so quote any value that contains a comma.
-- API bulk issuing accepts 1 to 100 certificates per request and validates every row before issuing any of them.
+- API bulk issuing accepts 1 to 100 certificates per request, validates every row before issuing any of them, and inserts the batch atomically (all-or-nothing).
 - After issuing, download the results CSV to keep certificate IDs, verification links and tokens.
 
 ## API endpoints
@@ -255,7 +256,7 @@ The backend is a Cloudflare Worker. Public endpoints need no key. Issuer endpoin
 | `GET` | `/api/audit?certificateId=&action=&limit=&offset=` | Issuer | Read audit log events |
 | `POST` | `/api/certificates/:id/revoke` | Issuer | Revoke a certificate, with optional JSON `reason` |
 
-Certificate fields accepted by the API: `name`, `course`, `issuer`, `grade`, `courseCode`, `recipientEmail`, `issued`, `expires` and a `metadata` object.
+Certificate fields accepted by the API: `id` (optional custom serial), `name`, `course`, `issuer`, `grade`, `courseCode`, `recipientEmail`, `issued`, `expires` and a `metadata` object. A custom `id` that already exists returns `409`; duplicate IDs inside one bulk batch return `400` with the row indexes, and nothing is issued either way.
 
 Example issue request:
 
@@ -371,6 +372,17 @@ npm run test:backend
 Coverage includes token issuing and verification, tamper detection, wrong keys, compact payloads, legacy tokens, key rotation, unknown key IDs, short and token QR links, QR density classification, CSV parsing, backend authorisation, validation, bulk issuing, expiry, lookup, search, statistics, revocation and audit logging.
 
 ## Changelog
+
+### 1.4.0
+
+- Custom certificate IDs now work in API mode, not only in the demo CSV: pass an optional `id` when issuing one certificate or a bulk batch, so institutes can use their own pre-printed serial numbers. IDs are format-checked, duplicates inside a batch return `400` with row indexes, and IDs that already exist (in any letter case) return `409` before anything is issued.
+- Bulk API issuing is atomic. All certificates are built first and inserted in one transactional D1 batch, so a failure halfway through no longer leaves part of a class issued with no way to tell which rows landed; retrying is safe. A case-insensitive unique index (`backend/migrations/0003_custom_id_unique.sql`) backs this up in the database.
+- Malformed percent-encoding in a certificate ID path (for example `/api/certificates/%E0%A4%A`) now returns `400` instead of a server error, on both lookup and revoke.
+- Audit log `certificateId` and certificate list `issuer` filters are case-insensitive, matching ID lookup and revocation.
+- Demo bulk issuing refuses rows whose custom ID already exists in demo records or the revoked list, instead of silently overwriting the earlier record, and API requests time out after 15 seconds instead of spinning forever on a hung backend.
+- Verification tokens longer than 8192 characters are rejected as invalid before decoding, in both the API and the demo/library.
+- CSV cells with whitespace before an opening quote (emitted by some spreadsheet exports) parse as quoted cells, and exported CSV quotes values containing a carriage return so they survive a round trip.
+- Social sharing metadata now includes a 1200x630 `og:image`/`twitter:image` card, and the sitemap carries a `lastmod` date.
 
 ### 1.3.0
 

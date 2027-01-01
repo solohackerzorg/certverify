@@ -22,7 +22,12 @@ $('saveSettings').onclick=()=>{const s=settings();store.set('certverify-settings
 async function api(path,options={}){
  const s=settings();if(!s.apiBase)throw new Error('Enter the API base URL first.');
  const headers={'Content-Type':'application/json',...(options.auth&&s.apiKey?{Authorization:'Bearer '+s.apiKey}:{})};
- const r=await fetch(s.apiBase+path,{...options,headers});const data=await r.json().catch(()=>({}));
+ const controller=typeof AbortController!=='undefined'?new AbortController():null;
+ const timer=controller?setTimeout(()=>controller.abort(),15000):null;
+ let r;try{r=await fetch(s.apiBase+path,{...options,headers,...(controller?{signal:controller.signal}:{})});}
+ catch(e){if(e&&e.name==='AbortError')throw new Error('API request timed out after 15 seconds. Check the API base URL and try again.');throw e;}
+ finally{if(timer)clearTimeout(timer);}
+ const data=await r.json().catch(()=>({}));
  if(!r.ok)throw new Error(data.error||('API request failed with '+r.status));
  return data;
 }
@@ -71,7 +76,9 @@ function previewCsv(){
 $('previewCsv').onclick=previewCsv;
 $('bulkIssue').onclick=async()=>{
  try{previewCsv();if(!csvRows.length)throw new Error('No valid CSV rows to issue. Fix the CSV and preview again.');if(csvRows.length>100)throw new Error('Bulk issuing supports up to 100 rows at a time.');
-  if(settings().mode!=='api'){const seen=new Set();csvRows.forEach((row,i)=>{try{validateCertificate(row);}catch(e){throw new Error('Row '+(i+1)+': '+e.message);}if(row.id&&!/^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/.test(row.id))throw new Error('Row '+(i+1)+': certificate ID must be 1-64 letters, numbers or hyphens.');if(row.id){const key=row.id.toUpperCase();if(seen.has(key))throw new Error('Row '+(i+1)+': duplicate certificate ID "'+row.id+'" in this CSV.');seen.add(key);}});}
+  {const demo=settings().mode!=='api',seen=new Set();
+   const existing=demo?new Set([...store.get('certverify-records',[]).map(r=>String(r.id).toUpperCase()),...store.get('certverify-revoked',[]).map(id=>String(id).toUpperCase())]):new Set();
+   csvRows.forEach((row,i)=>{if(demo){try{validateCertificate(row);}catch(e){throw new Error('Row '+(i+1)+': '+e.message);}}if(row.id&&!/^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/.test(row.id))throw new Error('Row '+(i+1)+': certificate ID must be 1-64 letters, numbers or hyphens, starting with a letter or number.');if(row.id){const key=row.id.toUpperCase();if(seen.has(key))throw new Error('Row '+(i+1)+': duplicate certificate ID "'+row.id+'" in this CSV.');if(existing.has(key))throw new Error('Row '+(i+1)+': certificate ID "'+row.id+'" already exists in demo records or the revoked list. Use a new ID so the earlier certificate is not overwritten.');seen.add(key);}});}
   if(settings().mode==='api'){const d=await api('/api/certificates/bulk',{method:'POST',auth:true,body:JSON.stringify({certificates:csvRows})});bulkResults=d.certificates;}
   else{bulkResults=[];for(const row of csvRows){const d=await issueCertificate(row,$('secret').value,{kid:$('kid').value});bulkResults.push({certificate:d.payload,token:d.token});saveDemoRecord(d.payload,d.token);}}
   $('downloadBulk').disabled=false;

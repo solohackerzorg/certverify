@@ -14,13 +14,13 @@ Public:
 Issuer only, with `Authorization: Bearer <ISSUER_API_KEY>`:
 
 - `POST /api/certificates` issue one certificate
-- `POST /api/certificates/bulk` issue 1 to 100 certificates; invalid rows stop the whole batch before issuing
+- `POST /api/certificates/bulk` issue 1 to 100 certificates atomically (all-or-nothing); invalid rows, duplicate custom IDs and already-existing IDs stop the whole batch before issuing
 - `GET /api/certificates?q=&status=&issuer=&limit=&offset=` search and list records
 - `GET /api/stats` totals for valid, not-yet-valid, expired, revoked, issuers and courses
 - `GET /api/audit?certificateId=&action=&limit=&offset=` audit events
 - `POST /api/certificates/:id/revoke` revoke with optional JSON reason
 
-Certificate fields: `name`, `course`, `issuer`, `grade`, `courseCode`, `recipientEmail`, `issued`, `expires`, and `metadata` object. Dates must be real `YYYY-MM-DD` dates and expiry cannot be before issue.
+Certificate fields: `id` (optional custom serial, 1-64 letters, numbers or hyphens; case-insensitively unique, `409` if it already exists), `name`, `course`, `issuer`, `grade`, `courseCode`, `recipientEmail`, `issued`, `expires`, and `metadata` object. Dates must be real `YYYY-MM-DD` dates and expiry cannot be before issue.
 
 Verification checks the signature, the database record (including grade and course code), revocation, expiry and future issue dates. A mathematically correct signature is not enough for a revoked or expired certificate.
 
@@ -33,13 +33,14 @@ Responses include `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Res
 - `worker.js` API, no dependencies
 - `schema.sql` fresh database schema
 - `migrations/0002_advanced.sql` upgrade for the first schema
+- `migrations/0003_custom_id_unique.sql` case-insensitive unique index on certificate IDs (1.4.0)
 - `wrangler.toml.example` deployment template, no secrets
 - `test.mjs` local tests with an in-memory D1 stand-in
 
 ## Deployment
 
 1. Create the D1 database and copy its ID into `wrangler.toml`.
-2. Apply `schema.sql` for a fresh database, or the migration for an existing first-version database.
+2. Apply `schema.sql` for a fresh database, or the migrations for an existing database (including `0003_custom_id_unique.sql` when upgrading to 1.4.0).
 3. Set secrets with `wrangler secret put SIGNING_KEYS` (JSON map of key ID to secret) and `wrangler secret put ISSUER_API_KEY`. Existing deployments may keep `SIGNING_SECRET`; it is treated as legacy key `v1`.
 4. Deploy the Worker.
 5. In CertVerify settings, choose Issuer API mode and enter the Worker URL. Enter the issuer key only on a trusted issuer device; the page keeps it in tab session storage only.

@@ -54,7 +54,8 @@ async function issueCertificate(data,secret,options={}){
 }
 async function verifyToken(token,secret,options={}){
  try{
-  const parts=String(token).trim().split('.');if(parts.length!==2||!parts[0]||!parts[1])return{valid:false,status:'invalid',reason:'Token format is not correct.'};
+  const text=String(token).trim();if(text.length>8192)return{valid:false,status:'invalid',reason:'Token is too long.'};
+  const parts=text.split('.');if(parts.length!==2||!parts[0]||!parts[1])return{valid:false,status:'invalid',reason:'Token format is not correct.'};
   let raw;try{raw=JSON.parse(b64urlDecode(parts[0]));}catch{return{valid:false,status:'invalid',reason:'Token could not be read.'};}
   const payload=normalizePayload(raw),kid=payload.kid||'v1',keys=keyMap(secret,options),key=keys[kid];
   if(!key)return{valid:false,status:'unknown_key',kid,reason:`Unknown signing key ID "${kid}". Add this legacy key or ask the issuer to verify the certificate.`,payload};

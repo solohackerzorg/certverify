@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
  certificate_id TEXT, detail TEXT NOT NULL DEFAULT '',
  created_at TEXT NOT NULL DEFAULT(datetime('now'))
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_certificates_id_upper ON certificates(UPPER(id));
 CREATE INDEX IF NOT EXISTS idx_certificates_status ON certificates(status);
 CREATE INDEX IF NOT EXISTS idx_certificates_issuer ON certificates(issuer);
 CREATE INDEX IF NOT EXISTS idx_certificates_course ON certificates(course);
