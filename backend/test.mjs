@@ -42,8 +42,8 @@ const auth={'Authorization':'Bearer test-issuer-key','Content-Type':'application
 let r=await call('/health');assert.equal(r.status,200);assert.ok(r.headers.get('x-ratelimit-limit'));
 r=await call('/api/certificates',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});assert.equal(r.status,401);
 r=await call('/api/certificates',{method:'POST',headers:auth,body:JSON.stringify({name:'Bad Date',course:'X',issuer:'Y',issued:'2026-02-30'})});assert.equal(r.status,400);
-r=await call('/api/certificates',{method:'POST',headers:auth,body:JSON.stringify({name:'Test Student',course:'Web Development',issuer:'Test Institute',grade:'A',issued:'2026-01-01',expires:'2027-01-01',courseCode:'WEB-101',metadata:{cohort:'2026'}})});
-assert.equal(r.status,201);const issued=await r.json();assert.equal(issued.certificate.expires,'2027-01-01');assert.equal(issued.certificate.kid,'v1');assert.equal(issued.verificationPath,'/api/certificates/'+issued.certificate.id);const compact=JSON.parse(Buffer.from(issued.token.split('.')[0],'base64url'));assert.equal(compact.n,'Test Student');assert.equal(compact.name,undefined);
+r=await call('/api/certificates',{method:'POST',headers:auth,body:JSON.stringify({name:'Test Student',course:'Web Development',issuer:'Test Institute',grade:'A',issued:'2026-01-01',expires:'2099-01-01',courseCode:'WEB-101',metadata:{cohort:'2026'}})});
+assert.equal(r.status,201);const issued=await r.json();assert.equal(issued.certificate.expires,'2099-01-01');assert.equal(issued.certificate.kid,'v1');assert.equal(issued.verificationPath,'/api/certificates/'+issued.certificate.id);const compact=JSON.parse(Buffer.from(issued.token.split('.')[0],'base64url'));assert.equal(compact.n,'Test Student');assert.equal(compact.name,undefined);
 r=await call('/api/verify?token='+encodeURIComponent(issued.token));let out=await r.json();assert.equal(out.valid,true);
 const[body,sig]=issued.token.split('.'),payload=JSON.parse(Buffer.from(body,'base64url'));payload.n='Changed';
 r=await call('/api/verify?token='+encodeURIComponent(Buffer.from(JSON.stringify(payload)).toString('base64url')+'.'+sig));out=await r.json();assert.equal(out.valid,false);

@@ -8,5 +8,35 @@
     "test:backend": "node backend/test.mjs",
     "start": "python3 -m http.server 8000"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "main": "src/token.js",
+  "exports": {
+    ".": "./src/token.js",
+    "./csv": "./src/csv.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/solohackerzorg/certverify.git"
+  },
+  "homepage": "https://solohackerzorg.github.io/certverify/",
+  "author": "Muhammad Naseer",
+  "keywords": [
+    "certificate",
+    "verification",
+    "hmac",
+    "qr-code",
+    "revocation"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  }
 }
